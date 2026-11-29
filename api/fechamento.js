@@ -172,7 +172,7 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
 
   // Descobre o canal de cada loja do Bling pelo formato do número do pedido.
   function classificarLojas() {
-    const lojas = db.prepare('SELECT loja, numero_loja FROM fx_bling WHERE numero_loja <> ""').all();
+    const lojas = db.prepare("SELECT loja, numero_loja FROM fx_bling WHERE numero_loja <> ''").all();
     const votos = {};
     for (const { loja, numero_loja: nl } of lojas) {
       const c = /^\d{16}$/.test(nl) ? 'ml' : /^\d{6}[A-Z0-9]{6,10}$/.test(nl) ? 'shopee' : /^MIO\d+$/.test(nl) ? 'loja' : 'outros';
