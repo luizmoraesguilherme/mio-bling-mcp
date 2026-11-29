@@ -31,6 +31,8 @@ const CFG = {
   syncMinutos: Math.max(5, Number(env.BLING_SYNC_MIN || 20)),
   // Mercado Pago
   mpToken: env.MP_ACCESS_TOKEN || '',
+  // MCP do fechamento (/mcp/<segredo>)
+  mcpSecret: env.MCP_SECRET || '',
   // Frete
   origemCep: (env.ORIGEM_CEP || '12233000').replace(/\D/g, ''),
   freteLocalValor: Number(env.FRETE_LOCAL_VALOR || 15),
@@ -668,6 +670,7 @@ function produtoAdmin(p) {
 async function rotear(req, res, url) {
   const p = url.pathname, m = req.method;
 
+  if (await fx.rotaMcp(req, res, url)) return;
   if (p === '/api/health') return send(res, 200, { ok: true, bling: !!tokens?.refresh_token, mp: !!CFG.mpToken });
 
   // Imagens (cacheadas do Bling)
@@ -826,6 +829,7 @@ async function rotear(req, res, url) {
   }
   if (!p.startsWith('/api/admin/')) return send(res, 404, { erro: 'não encontrado' });
   if (!sessaoValida(req)) return send(res, 401, { erro: 'Faça login.' });
+  if (await fx.rotaAdmin(req, res, url)) return;
 
   if (p === '/api/admin/status' && m === 'GET') {
     const cont = db.prepare(`SELECT COUNT(*) total, SUM(publicado) publicados, SUM(situacao='A') ativos FROM produtos`).get();
@@ -928,6 +932,9 @@ async function rotear(req, res, url) {
   return send(res, 404, { erro: 'não encontrado' });
 }
 
+// Fechamento mensal (ML, Shopee, loja própria × Bling) e o MCP de consulta.
+const fx = require('./fechamento.js')({ db, bling, CFG, evento, httpErro, send, readBody, sessaoValida, DEPS_DIR });
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
@@ -959,4 +966,4 @@ if (require.main === module) {
   for (const r of db.prepare('SELECT id, nome FROM produtos WHERE categoria_manual=0').all()) db.prepare('UPDATE produtos SET categoria_site=? WHERE id=?').run(sugerirCategoria(r.nome), r.id);
   if (tokens?.refresh_token) setTimeout(() => sincronizar(), 5000);
 }
-module.exports = { server, db, CFG, sugerirCategoria, problemas, cpfValido, limparHtml };
+module.exports = { server, db, CFG, fx, sugerirCategoria, problemas, cpfValido, limparHtml };

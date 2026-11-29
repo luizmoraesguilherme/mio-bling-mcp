@@ -20,6 +20,7 @@ const cfgName = (f) => 'web_' + f.replace(/[^a-z0-9]/gi, '_');
 
 const configs = {
   api_server: readFileSync(join(root, 'api/server.js'), 'utf8'),
+  api_fechamento: readFileSync(join(root, 'api/fechamento.js'), 'utf8'),
   nginx_conf: readFileSync(join(root, 'web/nginx.conf'), 'utf8'),
 };
 // Carimba JS e CSS com o hash do conteúdo: arquivo novo = URL nova.
@@ -53,6 +54,7 @@ services:
       BLING_SYNC_MIN: \${BLING_SYNC_MIN:-20}
       EXPECTED_CNPJ: "61102078000101"
       MP_ACCESS_TOKEN: \${MP_ACCESS_TOKEN:-}
+      MCP_SECRET: \${MCP_SECRET:-}
       ORIGEM_CEP: \${ORIGEM_CEP:-12233000}
       FRETE_LOCAL_VALOR: \${FRETE_LOCAL_VALOR:-15}
       MELHOR_ENVIO_TOKEN: \${MELHOR_ENVIO_TOKEN:-}
@@ -62,6 +64,8 @@ services:
     configs:
       - source: api_server
         target: /app/server.js
+      - source: api_fechamento
+        target: /app/fechamento.js
     volumes:
       - mio-loja-data:/data
     healthcheck:

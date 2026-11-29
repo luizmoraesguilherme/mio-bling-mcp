@@ -33,7 +33,7 @@
     abaAtual = aba;
     document.querySelectorAll('#abas button').forEach((b) => b.classList.toggle('ativo', b.dataset.aba === aba));
     document.querySelectorAll('[data-painel]').forEach((s) => { s.hidden = s.dataset.painel !== aba; });
-    ({ geral: renderGeral, produtos: renderProdutos, pedidos: renderPedidos })[aba]();
+    ({ geral: renderGeral, produtos: renderProdutos, pedidos: renderPedidos, fechamento: () => window.MioFechamento && window.MioFechamento.render($('[data-painel=fechamento]'), { api, toast, esc, brl }) })[aba]();
   }
 
   // ---------------- Visão geral ----------------

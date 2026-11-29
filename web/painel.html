@@ -53,6 +53,39 @@
     dialog::backdrop { background: rgba(10, 30, 50, .45); }
     dialog .cab { padding: 16px 20px; border-bottom: 1px solid var(--linha); display: flex; justify-content: space-between; align-items: center; }
     dialog .corpo { padding: 16px 20px; max-height: 70vh; overflow: auto; }
+    /* Fechamento */
+    .fx-topo { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 18px 0 6px; }
+    .fx-topo h2 { margin: 0 12px 0 0; font-size: 24px; color: var(--azul-escuro); }
+    .fx-topo select { border: 1px solid #c8d6df; border-radius: 20px; padding: 8px 14px; background: #fff; font-weight: 700; }
+    .fx-sync { font-size: 13px; color: var(--texto-2); }
+    .fx-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 14px 0 18px; }
+    .fx-kpi { background: #fff; border: 1px solid var(--linha); border-radius: var(--raio); padding: 16px; }
+    .fx-kpi .l { font-size: 13px; color: var(--texto-2); }
+    .fx-kpi .v { font-size: 26px; font-weight: 700; color: var(--azul-escuro); line-height: 1.15; font-variant-numeric: tabular-nums; }
+    .fx-kpi .s { font-size: 12.5px; color: var(--texto-2); margin-top: 2px; }
+    .fx-kpi.liquido .v { color: var(--verde); }
+    @media (max-width: 760px) { .fx-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .fx-kpi .v { font-size: 21px; } }
+    .fx-tab td.num, .fx-tab th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .fx-tab tr.sub td { color: var(--texto-2); font-size: 13px; background: #fafcfd; }
+    .fx-tab tr.sub td:first-child { padding-left: 26px; }
+    .fx-tab tr.total td { font-weight: 700; border-top: 2px solid var(--linha); }
+    .fx-dif.zero { color: var(--verde); } .fx-dif.neg, .fx-dif.pos { color: var(--alerta); font-weight: 700; }
+    .fx-grade { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+    @media (max-width: 900px) { .fx-grade { grid-template-columns: 1fr; } }
+    .fx-barra { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: var(--gelo); margin: 8px 0 12px; }
+    .fx-barra span { display: block; height: 100%; }
+    .fx-leg { display: grid; gap: 6px; font-size: 14px; }
+    .fx-leg div { display: flex; justify-content: space-between; gap: 10px; }
+    .fx-leg i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: 0; }
+    .fx-confere { display: grid; gap: 8px; }
+    .fx-confere button { text-align: left; display: flex; justify-content: space-between; gap: 10px; align-items: center; width: 100%; background: #fff; border: 1px solid var(--linha); border-radius: 8px; padding: 12px; cursor: pointer; font-size: 14.5px; }
+    .fx-confere button:hover { border-color: var(--ciano); }
+    .fx-confere b { font-variant-numeric: tabular-nums; }
+    .fx-notas { font-size: 13px; color: var(--texto-2); margin: 14px 0 0; padding-left: 18px; }
+    .fx-map { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin: 12px 0; }
+    .fx-map label { min-width: 0; display: grid; gap: 4px; font-size: 13px; font-weight: 700; color: var(--texto-2); }
+    .fx-map select { width: 100%; min-width: 0; border: 1px solid #c8d6df; border-radius: 6px; padding: 7px; font-weight: 400; color: var(--texto); background: #fff; }
+
   </style>
 </head>
 <body>
@@ -72,6 +105,7 @@
         <button data-aba="geral" class="ativo">Visão geral</button>
         <button data-aba="produtos">Produtos</button>
         <button data-aba="pedidos">Pedidos</button>
+        <button data-aba="fechamento">Fechamento</button>
       </nav>
       <a href="/" target="_blank" style="color:#fff;font-size:14px;margin-left:auto">Ver loja ↗</a>
       <button class="sair" id="sair">Sair</button>
@@ -80,6 +114,7 @@
       <section data-painel="geral"></section>
       <section data-painel="produtos" hidden></section>
       <section data-painel="pedidos" hidden></section>
+      <section data-painel="fechamento" hidden></section>
     </main>
   </div>
 
@@ -87,5 +122,6 @@
 
   <script src="config.js"></script>
   <script src="painel.js"></script>
+  <script src="fechamento.js"></script>
 </body>
 </html>
