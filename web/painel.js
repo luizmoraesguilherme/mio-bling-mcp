@@ -22,7 +22,7 @@
 
   $('#form-login').addEventListener('submit', async (e) => {
     e.preventDefault();
-    try { await api('/api/admin/login', { method: 'POST', body: { email: $('#email').value, senha: $('#senha').value } }); $('#senha').value = ''; $('#login-erro').hidden = true; $('#tela-login').hidden = true; iniciar(); }
+    try { await api('/api/admin/login', { method: 'POST', body: { login: $('#login').value, senha: $('#senha').value } }); $('#senha').value = ''; $('#login-erro').hidden = true; $('#tela-login').hidden = true; iniciar(); }
     catch (err) { $('#login-erro').textContent = err.message; $('#login-erro').hidden = false; }
   });
   $('#sair').addEventListener('click', async () => { await api('/api/admin/logout', { method: 'POST' }).catch(() => {}); location.reload(); });
@@ -330,7 +330,8 @@
     return `
       <div class="campos">
         <div class="campo m3"><label for="us-nome">Nome</label><input id="us-nome" value="${esc(u.nome || '')}" maxlength="80" autocomplete="off"></div>
-        <div class="campo m3"><label for="us-email">E-mail (é o login)</label><input id="us-email" type="email" value="${esc(u.email || '')}" autocomplete="off"></div>
+        <div class="campo m3"><label for="us-login">Usuário (para entrar)</label><input id="us-login" value="${esc(u.login || '')}" maxlength="30" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="ex.: raquel"></div>
+        <div class="campo m3"><label for="us-email">E-mail (opcional, só para contato)</label><input id="us-email" type="email" value="${esc(u.email || '')}" autocomplete="off"></div>
         <div class="campo m3"><label for="us-senha">${u.id ? 'Nova senha (deixe em branco para manter)' : 'Senha inicial (mínimo 8 caracteres)'}</label>
           <div class="us-senha"><input id="us-senha" type="text" autocomplete="new-password" spellcheck="false" placeholder="${u.id ? 'manter a atual' : ''}"><button type="button" class="btn btn-pequeno" id="us-gerar">Gerar</button></div></div>
         <div class="campo m3"><label for="us-papel">Perfil</label><select id="us-papel">
@@ -344,9 +345,13 @@
     const ajustar = () => { c.hidden = papel.value === 'admin'; };
     papel.onchange = ajustar; ajustar();
     $('#us-gerar', raiz).onclick = () => { $('#us-senha', raiz).value = gerarSenha(); };
+    const nome = $('#us-nome', raiz), login = $('#us-login', raiz);
+    let mexeu = !!login.value;
+    login.addEventListener('input', () => { mexeu = true; login.value = login.value.toLowerCase().replace(/\s+/g, '.'); });
+    nome.addEventListener('input', () => { if (!mexeu) login.value = nome.value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().split(/\s+/).filter(Boolean).slice(0, 2).join('.').replace(/[^a-z0-9._-]/g, '').slice(0, 30); });
   }
   const lerFormUsuario = (raiz) => ({
-    nome: $('#us-nome', raiz).value, email: $('#us-email', raiz).value, senha: $('#us-senha', raiz).value,
+    nome: $('#us-nome', raiz).value, login: $('#us-login', raiz).value, email: $('#us-email', raiz).value, senha: $('#us-senha', raiz).value,
     papel: $('#us-papel', raiz).value, permissoes: [...raiz.querySelectorAll('#us-areas-c input:checked')].map((x) => x.value),
   });
   async function renderUsuarios() {
@@ -357,9 +362,9 @@
         <form id="us-novo" autocomplete="off">${formUsuario()}
           <div id="us-erro" class="aviso aviso-erro" hidden style="margin-top:12px"></div>
           <button class="btn btn-primario" style="margin-top:14px">Criar usuário</button></form>
-        <p style="font-size:13px;color:var(--texto-2);margin:12px 0 0">Passe o e-mail e a senha inicial para a pessoa por um canal privado. Ela pode trocar a senha depois, clicando no próprio nome no topo do painel.</p>
+        <p style="font-size:13px;color:var(--texto-2);margin:12px 0 0">Passe o usuário e a senha inicial para a pessoa por um canal privado. Ela pode trocar a senha depois, clicando no próprio nome no topo do painel.</p>
       </div>
-      <div class="tab-wrap"><table class="tabela"><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil e acesso</th><th>Último acesso</th><th>Ativo</th><th></th></tr></thead><tbody id="us-corpo"></tbody></table></div>
+      <div class="tab-wrap"><table class="tabela"><thead><tr><th>Nome</th><th>Usuário</th><th>Perfil e acesso</th><th>Último acesso</th><th>Ativo</th><th></th></tr></thead><tbody id="us-corpo"></tbody></table></div>
       ${eu.id === 0 ? '<p class="aviso aviso-info" style="margin-top:12px">Você entrou com o acesso principal (senha do servidor). Crie um usuário administrador para você e passe a entrar com ele. O acesso principal fica para emergências.</p>' : ''}`;
     const f = $('#us-novo'); ligarUsuario(f);
     f.addEventListener('submit', async (e) => {
@@ -387,7 +392,7 @@
   function mostrarCredencial(u, senha) {
     $('#dlg-titulo').textContent = 'Acesso criado';
     $('#dlg-corpo').innerHTML = `<p>Envie para <b>${esc(u.nome)}</b> por um canal privado:</p>
-      <pre style="background:var(--gelo);padding:12px;border-radius:8px;white-space:pre-wrap">Painel: ${esc(location.origin)}/painel.html\nE-mail: ${esc(u.email)}\nSenha: ${esc(senha)}</pre>
+      <pre style="background:var(--gelo);padding:12px;border-radius:8px;white-space:pre-wrap">Painel: ${esc(location.origin)}/painel.html\nUsuário: ${esc(u.login)}\nSenha: ${esc(senha)}</pre>
       <p style="font-size:13px;color:var(--texto-2)">Esta senha não aparece de novo. Se perder, defina outra em "Editar".</p>
       <button class="btn btn-pequeno" id="cred-copiar">Copiar</button>`;
     $('#cred-copiar').onclick = async () => { try { await navigator.clipboard.writeText($('#dlg-corpo pre').textContent); toast('Copiado'); } catch { toast('Selecione o texto e copie', true); } };
@@ -398,7 +403,7 @@
     const nomes = eu.nomes_areas;
     $('#us-corpo').innerHTML = usuarios.length ? usuarios.map((u) => `<tr>
       <td><b>${esc(u.nome)}</b>${u.id === eu.id ? ' <span class="chip chip-ok">você</span>' : ''}</td>
-      <td>${esc(u.email)}</td>
+      <td><b>${esc(u.login)}</b>${u.email ? `<br><small style="color:var(--texto-2)">${esc(u.email)}</small>` : ''}</td>
       <td>${u.papel === 'admin' ? '<span class="chip chip-ok">Administrador</span>' : `<span class="chip chip-p">Equipe</span> ${u.permissoes.length ? u.permissoes.map((a) => esc(nomes[a])).join(', ') : '<span style="color:var(--erro)">nenhuma área</span>'}`}</td>
       <td>${u.ultimo_acesso ? data(u.ultimo_acesso) : '<span style="color:var(--texto-2)">nunca entrou</span>'}</td>
       <td><label class="interruptor"><input type="checkbox" data-ativo="${u.id}" ${u.ativo ? 'checked' : ''} ${u.id === eu.id ? 'disabled' : ''} aria-label="Ativo"><span></span></label></td>
@@ -427,9 +432,9 @@
       $('#dlg-corpo').innerHTML = '<p>Você entrou com o acesso principal, que usa a senha do servidor. Para ter login próprio, crie um usuário na aba Usuários.</p>';
       return $('#dlg').showModal();
     }
-    $('#dlg-corpo').innerHTML = `<p style="margin-top:0">${esc(eu.email)} · ${eu.papel === 'admin' ? 'Administrador' : `Equipe (${eu.permissoes.map((a) => esc(eu.nomes_areas[a])).join(', ') || 'sem áreas'})`}</p>
+    $('#dlg-corpo').innerHTML = `<p style="margin-top:0">Usuário <b>${esc(eu.login)}</b> · ${eu.papel === 'admin' ? 'Administrador' : `Equipe (${eu.permissoes.map((a) => esc(eu.nomes_areas[a])).join(', ') || 'sem áreas'})`}</p>
       <form id="ms-form"><div class="campos">
-        <input type="email" autocomplete="username" value="${esc(eu.email)}" hidden>
+        <input autocomplete="username" value="${esc(eu.login)}" hidden>
         <div class="campo m3"><label for="ms-atual">Senha atual</label><input id="ms-atual" type="password" autocomplete="current-password" required></div>
         <div class="campo m3"><label for="ms-nova">Nova senha (mínimo 8)</label><input id="ms-nova" type="password" autocomplete="new-password" minlength="8" required></div>
       </div><div id="ms-erro" class="aviso aviso-erro" hidden style="margin-top:12px"></div>
