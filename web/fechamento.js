@@ -161,6 +161,7 @@
           <div class="fx-confere">
             <button data-tipo="pagos_sem_pedido_bling"><span>Pagos no ML sem pedido no Bling</span><b>${cf.pagos_sem_pedido_bling.qtd} · ${brl(cf.pagos_sem_pedido_bling.valor)}</b></button>
             <button data-tipo="cancelado_no_bling"><span>Pagos no ML, cancelados no Bling</span><b>${cf.cancelado_no_bling.qtd} · ${brl(cf.cancelado_no_bling.valor)}</b></button>
+            <button data-tipo="devolvido_ativo_no_bling"><span>Devolvidos no ML, ativos no Bling</span><b>${cf.devolvido_ativo_no_bling.qtd} · ${brl(cf.devolvido_ativo_no_bling.valor)}</b></button>
             <button data-tipo="valor_diferente"><span>Valor diferente entre ML e Bling</span><b>${cf.valor_diferente.qtd} · ${brl(cf.valor_diferente.diferenca)}</b></button>
             <button data-tipo="bling_sem_pagamento"><span>No Bling sem pagamento no ML</span><b>${cf.bling_sem_pagamento.qtd} · ${brl(cf.bling_sem_pagamento.valor)}</b></button>
             <button data-tipo="casados_por_valor"><span>Carrinhos casados por valor e data <small style="color:var(--texto-2)">(conferir)</small></span><b>${cf.casados_por_valor.qtd} · ${brl(cf.casados_por_valor.valor)}</b></button>
@@ -227,11 +228,12 @@
     const c = await api('/api/admin/fechamento/conferencia?' + consulta());
     const g = c[tipo];
     const cols = { pagos_sem_pedido_bling: [['pedido', 'Pedido ML'], ['aprovado', 'Aprovado'], ['valor', 'Valor'], ['descricao', 'Produto']], cancelado_no_bling: [['pedido', 'Pedido ML'], ['bling', 'Pedido Bling'], ['valor', 'Valor']],
+      devolvido_ativo_no_bling: [['pedido', 'Pedido ML'], ['bling', 'Pedido Bling'], ['data', 'Data no Bling'], ['valor', 'Valor'], ['devolvido', 'Devolvido']],
       valor_diferente: [['pedido', 'Pedido ML'], ['bling', 'Pedido Bling'], ['valor_ml', 'ML'], ['valor_bling', 'Bling'], ['diferenca', 'Diferença']], bling_sem_pagamento: [['bling', 'Pedido Bling'], ['pedido', 'Nº no ML'], ['data', 'Data'], ['valor', 'Valor']], casados_por_valor: [['bling', 'Pedido Bling'], ['pacote', 'Nº do pacote'], ['pedidos_ml', 'Pedidos ML'], ['data', 'Data'], ['valor', 'Valor'], ['como', 'Como']] }[tipo];
-    const fmt = (k, v) => (/valor|diferenca/.test(k) ? brl(v) : k === 'aprovado' ? new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : esc(v ?? ''));
+    const fmt = (k, v) => (/valor|diferenca|devolvido/.test(k) ? brl(v) : k === 'aprovado' ? new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : esc(v ?? ''));
     document.getElementById('dlg-titulo').textContent = `${titulo.trim()} — ${ultimo?.rotulo || ''}`;
     document.getElementById('dlg-corpo').innerHTML = (g.obs ? `<p class="aviso aviso-info">${esc(g.obs)}</p>` : '') + (g.itens.length
-      ? `<table class="tabela fx-tab"><thead><tr>${cols.map(([, n]) => `<th class="${/Valor|ML$|Bling$|Diferença/.test(n) && n !== 'Pedido Bling' && n !== 'Nº no ML' ? 'num' : ''}">${n}</th>`).join('')}</tr></thead><tbody>${g.itens.map((x) => `<tr>${cols.map(([k]) => `<td class="${/valor|diferenca/.test(k) ? 'num' : ''}">${fmt(k, x[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+      ? `<table class="tabela fx-tab"><thead><tr>${cols.map(([, n]) => `<th class="${/Valor|ML$|Bling$|Diferença/.test(n) && n !== 'Pedido Bling' && n !== 'Nº no ML' ? 'num' : ''}">${n}</th>`).join('')}</tr></thead><tbody>${g.itens.map((x) => `<tr>${cols.map(([k]) => `<td class="${/valor|diferenca|devolvido/.test(k) ? 'num' : ''}">${fmt(k, x[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>`
       : '<p>Nada aqui neste período.</p>');
     document.getElementById('dlg').showModal();
   }

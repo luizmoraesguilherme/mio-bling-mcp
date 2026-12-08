@@ -329,12 +329,13 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
     const blingPor = new Map(blings.map((b) => [b.numero_loja, b]));
     const pagoPor = new Map(pagos.map((p) => [p.pedido, p]));
 
-    const semBling = [], valorDif = [], canceladoNoBling = [];
+    const semBling = [], valorDif = [], canceladoNoBling = [], devolvidoAtivo = [];
     for (const p of pagos) {
       const vendido = r2(p.valor - p.reembolsado);
       const b = blingPor.get(p.pedido);
       if (!b) { if (vendido > 0) semBling.push({ pedido: p.pedido, valor: r2(p.valor), aprovado: p.aprovado, dia: diaSp(p.aprovado), descricao: p.descricao, grupo: p.grupo, mes: p.mes }); continue; }
       if (!dentro(p.mes)) continue;
+      if (p.reembolsado > 0 && b.sv !== 2) devolvidoAtivo.push({ pedido: p.pedido, bling: b.numero, valor: r2(p.valor), devolvido: r2(p.reembolsado), data: b.data });
       if (b.sv === 2 && vendido > 0) canceladoNoBling.push({ pedido: p.pedido, bling: b.numero, valor: r2(p.valor) });
       else if (Math.abs(r2(b.tp) - r2(p.valor)) > 0.01) valorDif.push({ pedido: p.pedido, bling: b.numero, valor_ml: r2(p.valor), valor_bling: r2(b.tp), diferenca: r2(b.tp - p.valor) });
     }
@@ -368,6 +369,7 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
       bling_sem_pagamento: { qtd: semPagamento.length, valor: tot(semPagamento), itens: semPagamento.slice(0, limite), obs: 'Pedido no Bling sem pagamento correspondente no Mercado Pago, nem por número, nem como carrinho de mesmo valor e data.' },
       valor_diferente: { qtd: valorDif.length, diferenca: tot(valorDif, 'diferenca'), itens: valorDif.slice(0, limite) },
       cancelado_no_bling: { qtd: canceladoNoBling.length, valor: tot(canceladoNoBling), itens: canceladoNoBling.slice(0, limite) },
+      devolvido_ativo_no_bling: { qtd: devolvidoAtivo.length, valor: tot(devolvidoAtivo, 'devolvido'), itens: devolvidoAtivo.slice(0, limite), obs: 'Venda devolvida (reembolsada) no Mercado Livre, mas o pedido segue ativo no Bling. Normalmente precisa cancelar o pedido ou emitir a nota de devolução.' },
       casados_por_valor: { qtd: casadosMes.length, valor: tot(casadosMes), itens: casadosMes.slice(0, limite), obs: 'Pedidos do Bling com número de pacote, casados com o grupo de pagamentos do mesmo checkout ou com um pagamento de mesmo valor e data (até 2 dias). Com o app do Mercado Livre dá para confirmar pelo número do pacote.' },
     };
   }
@@ -693,6 +695,7 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
         linhas = [
           ...c.pagos_sem_pedido_bling.itens.map((x) => ({ tipo: 'Pago no ML sem pedido no Bling', pedido: x.pedido, bling: '', valor_ml: x.valor, valor_bling: '', data: x.aprovado })),
           ...c.cancelado_no_bling.itens.map((x) => ({ tipo: 'Pago no ML, cancelado no Bling', pedido: x.pedido, bling: x.bling, valor_ml: x.valor, valor_bling: '', data: '' })),
+          ...c.devolvido_ativo_no_bling.itens.map((x) => ({ tipo: 'Devolvido no ML, ativo no Bling', pedido: x.pedido, bling: x.bling, valor_ml: x.valor, valor_bling: x.valor, data: x.data })),
           ...c.valor_diferente.itens.map((x) => ({ tipo: 'Valor diferente', pedido: x.pedido, bling: x.bling, valor_ml: x.valor_ml, valor_bling: x.valor_bling, data: '' })),
           ...c.bling_sem_pagamento.itens.map((x) => ({ tipo: 'No Bling sem pagamento no ML', pedido: x.pedido, bling: x.bling, valor_ml: '', valor_bling: x.valor, data: x.data })),
           ...c.casados_por_valor.itens.map((x) => ({ tipo: `Carrinho casado por ${x.como}`, pedido: x.pedidos_ml, bling: x.bling, valor_ml: x.valor, valor_bling: x.valor, data: x.data })),
@@ -733,7 +736,7 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
     const ml = f.canais[0];
     l.push('', `Mercado Livre: tarifa de venda ${brl(ml.tarifa_venda)}, envio ${brl(ml.envio)}, taxas MP ${brl(ml.taxa_mp)}, outras ${brl(ml.outras)}; devoluções ${brl(ml.devolucoes)}; frete do comprador ${brl(ml.frete_comprador)}; juros ${brl(ml.juros)}; liberado ${brl(ml.liberado)}, a liberar ${brl(ml.a_liberar)}.`);
     const c = f.conferencia_ml;
-    l.push('', `Conferência ML × Bling: ${c.pagos_sem_pedido_bling.qtd} pagos sem pedido no Bling (${brl(c.pagos_sem_pedido_bling.valor)}); ${c.cancelado_no_bling.qtd} cancelados no Bling mas pagos; ${c.valor_diferente.qtd} com valor diferente; ${c.bling_sem_pagamento.qtd} no Bling sem pagamento (${brl(c.bling_sem_pagamento.valor)}); ${c.casados_por_valor.qtd} carrinhos casados por valor e data (${brl(c.casados_por_valor.valor)}).`);
+    l.push('', `Conferência ML × Bling: ${c.pagos_sem_pedido_bling.qtd} pagos sem pedido no Bling (${brl(c.pagos_sem_pedido_bling.valor)}); ${c.cancelado_no_bling.qtd} cancelados no Bling mas pagos; ${c.devolvido_ativo_no_bling.qtd} devolvidos no ML e ativos no Bling (${brl(c.devolvido_ativo_no_bling.valor)}); ${c.valor_diferente.qtd} com valor diferente; ${c.bling_sem_pagamento.qtd} no Bling sem pagamento (${brl(c.bling_sem_pagamento.valor)}); ${c.casados_por_valor.qtd} carrinhos casados por valor e data (${brl(c.casados_por_valor.valor)}).`);
     l.push('', ...f.notas.map((n) => `- ${n}`));
     const a = f.anterior;
     if (a) l.push('', `Período anterior (${a.ini} a ${a.fim}): bruto ${brl(a.bruto)}, líquido ${brl(a.liquido)}, ${a.qtd} vendas.`);
@@ -746,7 +749,7 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
   const FERRAMENTAS = [
     { name: 'fechamento_mensal', description: 'Fechamento de um mês da Mio Peças: quantidade de vendas, bruto, taxas (por tipo), líquido recebido e a liberar por canal (Mercado Livre, Shopee, loja própria), comparado com os pedidos do Bling.', inputSchema: { type: 'object', properties: { mes: { type: 'string', description: 'Mês no formato AAAA-MM, ex.: 2026-10' } }, required: ['mes'] } },
     { name: 'fechamento_periodo', description: 'Fechamento diário, semanal (segunda a domingo) ou de um intervalo da Mio Peças: bruto, taxas e líquido por canal, comparação com o período anterior, dinheiro liberado no Mercado Pago e, para mais de um dia, a série dia a dia com o Bling.', inputSchema: { type: 'object', properties: { tipo: { type: 'string', enum: ['dia', 'semana', 'mes', 'periodo'] }, data: { type: 'string', description: 'AAAA-MM-DD (para dia ou semana; qualquer dia da semana). Padrão: hoje.' }, mes: { type: 'string', description: 'AAAA-MM (para tipo mes)' }, ini: { type: 'string' }, fim: { type: 'string' } }, required: ['tipo'] } },
-    { name: 'divergencias_ml_bling', description: 'Lista pedidos do Mercado Livre que não batem com o Bling no mês: pagos sem pedido no Bling, cancelados no Bling mas pagos, valor diferente, pedidos no Bling sem pagamento, e carrinhos casados por valor e data.', inputSchema: { type: 'object', properties: { mes: { type: 'string' }, tipo: { type: 'string', enum: ['pagos_sem_pedido_bling', 'cancelado_no_bling', 'valor_diferente', 'bling_sem_pagamento', 'casados_por_valor', 'todos'] }, limite: { type: 'integer', minimum: 1, maximum: 500 } }, required: ['mes'] } },
+    { name: 'divergencias_ml_bling', description: 'Lista pedidos do Mercado Livre que não batem com o Bling no mês: pagos sem pedido no Bling, cancelados no Bling mas pagos, valor diferente, pedidos no Bling sem pagamento, e carrinhos casados por valor e data.', inputSchema: { type: 'object', properties: { mes: { type: 'string' }, tipo: { type: 'string', enum: ['pagos_sem_pedido_bling', 'cancelado_no_bling', 'devolvido_ativo_no_bling', 'valor_diferente', 'bling_sem_pagamento', 'casados_por_valor', 'todos'] }, limite: { type: 'integer', minimum: 1, maximum: 500 } }, required: ['mes'] } },
     { name: 'buscar_pedido', description: 'Mostra o que existe sobre um pedido no Mercado Pago (pagamento, taxas, líquido), no Bling e no relatório da Shopee. Aceita o número do pedido do marketplace, o número do pedido no Bling ou o id do pagamento.', inputSchema: { type: 'object', properties: { numero: { type: 'string' } }, required: ['numero'] } },
     { name: 'sincronizar', description: 'Atualiza os dados de um mês (mes AAAA-MM) ou de um intervalo (ini e fim AAAA-MM-DD) a partir do Mercado Pago e do Bling. Leva de 1 a 3 minutos; consulte status_sincronizacao. Os últimos 3 dias já são atualizados de hora em hora.', inputSchema: { type: 'object', properties: { mes: { type: 'string' }, ini: { type: 'string' }, fim: { type: 'string' } } } },
     { name: 'status_sincronizacao', description: 'Mostra se há sincronização rodando e quando cada mês foi atualizado.', inputSchema: { type: 'object', properties: {} } },
