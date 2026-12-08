@@ -429,3 +429,20 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* páginas cujo <main> é container + seção ao mesmo tempo mantêm a margem lateral */
 .container.secao { padding-left: 16px; padding-right: 16px; }
+
+/* Cupom de desconto (carrinho) */
+.resumo .linha.desconto span:last-child { color: var(--verde); font-weight: 700; }
+.cupom { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--linha); }
+.cupom-abrir { background: none; border: 0; padding: 0; color: var(--azul-vivo); font: inherit; font-size: 14.5px; font-weight: 700; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.cupom-abrir:focus-visible, .cupom-remover:focus-visible { outline: 2px solid var(--ciano); outline-offset: 2px; }
+.cupom-rotulo { display: block; font-size: 13px; color: var(--texto-2); font-weight: 700; margin-bottom: 4px; }
+.cupom-linha { display: flex; gap: 8px; }
+.cupom-linha input { flex: 1; min-width: 0; border: 1px solid #c8d6df; border-radius: 8px; padding: 9px 12px; text-transform: uppercase; letter-spacing: .04em; background: #fff; }
+.cupom-linha input:focus { outline: none; border-color: var(--ciano); box-shadow: 0 0 0 3px rgba(37, 170, 225, .15); }
+.cupom-ok { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--verde-claro); border: 1px dashed var(--verde); border-radius: 8px; padding: 9px 12px; }
+.cupom-ok b { display: block; color: #0b6b24; letter-spacing: .05em; }
+.cupom-ok small { display: block; color: #0b6b24; font-size: 12.5px; }
+.cupom-remover { background: none; border: 0; color: var(--texto-2); font-size: 13px; cursor: pointer; text-decoration: underline; flex-shrink: 0; }
+.cupom-msg { margin: 8px 0 0; font-size: 13px; color: #0b6b24; }
+.cupom-msg.erro { color: var(--erro); }
+.cupom [hidden], .resumo .linha[hidden] { display: none !important; }

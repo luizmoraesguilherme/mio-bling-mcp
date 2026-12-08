@@ -53,6 +53,18 @@
     dialog::backdrop { background: rgba(10, 30, 50, .45); }
     dialog .cab { padding: 16px 20px; border-bottom: 1px solid var(--linha); display: flex; justify-content: space-between; align-items: center; }
     dialog .corpo { padding: 16px 20px; max-height: 70vh; overflow: auto; }
+    /* Cupons */
+    .cp-form { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; align-items: end; }
+    .cp-form .campo { grid-column: span 2; }
+    .cp-form .campo.l1 { grid-column: span 1; }
+    .cp-form .campo.l3 { grid-column: span 3; }
+    .cp-form .campo.l6 { grid-column: span 6; }
+    @media (max-width: 760px) { .cp-form { grid-template-columns: 1fr 1fr; } .cp-form .campo, .cp-form .campo.l1, .cp-form .campo.l3 { grid-column: span 1; } .cp-form .campo.l6 { grid-column: span 2; } }
+    .cp-check { display: flex; gap: 8px; align-items: center; font-size: 14px; padding-bottom: 10px; }
+    .cp-cod { font-weight: 700; letter-spacing: .05em; font-size: 15px; }
+    .cp-acoes { display: flex; gap: 6px; flex-wrap: wrap; }
+    .chip-p { background: #e8eef3; color: var(--texto-2); }
+    .chip-ag { background: #e4f1fb; color: var(--azul-vivo); }
     /* Fechamento */
     .fx-topo { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 18px 0 6px; }
     .fx-topo h2 { margin: 0 12px 0 0; font-size: 24px; color: var(--azul-escuro); }
@@ -105,6 +117,7 @@
         <button data-aba="geral" class="ativo">Visão geral</button>
         <button data-aba="produtos">Produtos</button>
         <button data-aba="pedidos">Pedidos</button>
+        <button data-aba="cupons">Cupons</button>
         <button data-aba="fechamento">Fechamento</button>
       </nav>
       <a href="/" target="_blank" style="color:#fff;font-size:14px;margin-left:auto">Ver loja ↗</a>
@@ -114,6 +127,7 @@
       <section data-painel="geral"></section>
       <section data-painel="produtos" hidden></section>
       <section data-painel="pedidos" hidden></section>
+      <section data-painel="cupons" hidden></section>
       <section data-painel="fechamento" hidden></section>
     </main>
   </div>

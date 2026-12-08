@@ -61,7 +61,17 @@
         <h2>Resumo</h2>
         <div class="linha"><span>Subtotal</span><span id="r-sub">—</span></div>
         <div class="linha"><span>Entrega</span><span id="r-frete">—</span></div>
+        <div class="linha desconto" id="r-desc-linha" hidden><span id="r-desc-nome">Desconto</span><span id="r-desc">—</span></div>
         <div class="linha total"><span>Total</span><span id="r-total">—</span></div>
+        <div class="cupom" id="cupom-box">
+          <button type="button" class="cupom-abrir" id="cupom-abrir" aria-expanded="false" aria-controls="cupom-form">Tem um cupom de desconto?</button>
+          <div id="cupom-form" hidden>
+            <label for="cupom" class="cupom-rotulo">Cupom de desconto</label>
+            <div class="cupom-linha"><input id="cupom" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="30" placeholder="Digite o código"><button type="button" class="btn btn-pequeno" id="cupom-aplicar">Aplicar</button></div>
+          </div>
+          <div id="cupom-ok" class="cupom-ok" hidden><span><b id="cupom-cod"></b><small id="cupom-regra"></small></span><button type="button" class="cupom-remover" id="cupom-remover">Remover</button></div>
+          <p id="cupom-msg" class="cupom-msg" hidden role="status"></p>
+        </div>
         <div id="erro" class="aviso aviso-erro" hidden role="alert"></div>
         <button class="btn btn-comprar btn-bloco" type="submit" id="pagar" style="margin-top:14px">Ir para o pagamento</button>
         <div class="seguro" id="seguro"></div>
@@ -76,7 +86,9 @@
     document.addEventListener('DOMContentLoaded', () => {
       const { api, esc, brl, ic, Carrinho, linkWhats } = window.Mio;
       const $ = (id) => document.getElementById(id);
-      let opcoes = [], escolhido = null;
+      let opcoes = [], escolhido = null, cupom = null;
+      const guardar = (v) => { try { v ? localStorage.setItem('mio_cupom', v) : localStorage.removeItem('mio_cupom'); } catch {} };
+      const lembrado = () => { try { return localStorage.getItem('mio_cupom') || ''; } catch { return ''; } };
       $('seguro').innerHTML = `${ic.escudo}<span>Você paga no ambiente seguro do Mercado Pago: Pix, cartão ou boleto.</span>`;
 
       function render() {
@@ -97,10 +109,45 @@
       }
       function resumo() {
         const sub = Carrinho.total();
+        const freteBase = escolhido?.valor || 0;
+        const descFrete = cupom && escolhido ? Math.min(cupom.descontoFrete || 0, freteBase) : 0;
+        const desc = cupom?.desconto || 0;
         $('r-sub').textContent = brl(sub);
-        $('r-frete').textContent = escolhido ? (escolhido.valor ? brl(escolhido.valor) : 'Grátis') : '—';
-        $('r-total').textContent = brl(sub + (escolhido?.valor || 0));
+        $('r-frete').innerHTML = !escolhido ? '—' : descFrete > 0 ? `<s style="color:var(--texto-2);font-weight:400">${brl(freteBase)}</s> Grátis` : (freteBase ? brl(freteBase) : 'Grátis');
+        $('r-desc-linha').hidden = !(desc > 0);
+        $('r-desc-nome').textContent = cupom ? `Cupom ${cupom.codigo}` : 'Desconto';
+        $('r-desc').textContent = `− ${brl(desc)}`;
+        $('r-total').textContent = brl(sub - desc + freteBase - descFrete);
       }
+
+      // ---------- cupom ----------
+      const msgCupom = (t, erro) => { const m = $('cupom-msg'); m.textContent = t || ''; m.hidden = !t; m.classList.toggle('erro', !!erro); };
+      function mostrarCupom() {
+        $('cupom-ok').hidden = !cupom;
+        $('cupom-abrir').hidden = !!cupom || !$('cupom-form').hidden;
+        if (cupom) { $('cupom-form').hidden = true; $('cupom-cod').textContent = cupom.codigo; $('cupom-regra').textContent = cupom.descricao; }
+        resumo();
+      }
+      async function validarCupom(codigo, { silencioso = false } = {}) {
+        codigo = String(codigo || '').trim().toUpperCase();
+        if (!codigo) { if (!silencioso) msgCupom('Digite o código do cupom.', true); return; }
+        $('cupom-aplicar').disabled = true;
+        try {
+          cupom = await api('/api/cupom', { method: 'POST', body: { codigo, itens: Carrinho.ler().map((i) => ({ id: i.id, qtd: i.qtd })), frete_tipo: escolhido?.tipo, cep: $('cep').value } });
+          guardar(cupom.codigo);
+          msgCupom(cupom.tipo === 'frete_gratis' && !escolhido ? 'Cupom aplicado. O frete grátis aparece quando você escolher a entrega.' : 'Cupom aplicado.');
+        } catch (e) {
+          const tinha = cupom; cupom = null;
+          if (!silencioso || tinha) { msgCupom(e.message, true); $('cupom-form').hidden = false; $('cupom').value = codigo; }
+          guardar('');
+        } finally { $('cupom-aplicar').disabled = false; mostrarCupom(); }
+      }
+      // Revalida quando muda o carrinho ou a entrega (mínimo e frete grátis dependem deles).
+      const revalidarCupom = () => { if (cupom) validarCupom(cupom.codigo, { silencioso: true }); };
+      $('cupom-abrir').addEventListener('click', () => { $('cupom-form').hidden = false; $('cupom-abrir').hidden = true; $('cupom-abrir').setAttribute('aria-expanded', 'true'); $('cupom').focus(); });
+      $('cupom-aplicar').addEventListener('click', () => validarCupom($('cupom').value));
+      $('cupom').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); validarCupom($('cupom').value); } });
+      $('cupom-remover').addEventListener('click', () => { cupom = null; guardar(''); msgCupom(''); $('cupom').value = ''; mostrarCupom(); });
       $('itens').addEventListener('click', (e) => {
         const linha = e.target.closest('.item-car'); if (!linha) return;
         const id = Number(linha.dataset.id), q = linha.querySelector('.q');
@@ -108,9 +155,9 @@
         else if (e.target.closest('.menos')) Carrinho.alterar(id, Number(q.value) - 1);
         else if (e.target.closest('.mais')) Carrinho.alterar(id, Number(q.value) + 1);
         else return;
-        render(); recalcular();
+        render(); recalcular(); revalidarCupom();
       });
-      $('itens').addEventListener('change', (e) => { if (!e.target.matches('.q')) return; Carrinho.alterar(Number(e.target.closest('.item-car').dataset.id), Number(e.target.value)); render(); recalcular(); });
+      $('itens').addEventListener('change', (e) => { if (!e.target.matches('.q')) return; Carrinho.alterar(Number(e.target.closest('.item-car').dataset.id), Number(e.target.value)); render(); recalcular(); revalidarCupom(); });
 
       // máscaras
       const mascara = (el, f) => el.addEventListener('input', () => { el.value = f(el.value.replace(/\D/g, '')); });
@@ -139,6 +186,7 @@
         escolhido = opcoes.find((o) => o.tipo === v) || null;
         $('endereco').hidden = !escolhido || escolhido.tipo === 'retirada';
         resumo();
+        revalidarCupom();
       }
       $('fretes').addEventListener('change', escolher);
       $('cep').addEventListener('input', () => { if ($('cep').value.replace(/\D/g, '').length === 8) recalcular(); });
@@ -166,18 +214,23 @@
           const r = await api('/api/pedidos', { method: 'POST', body: {
             itens: Carrinho.ler().map((i) => ({ id: i.id, qtd: i.qtd })),
             frete_tipo: escolhido.tipo,
+            cupom: cupom?.codigo,
             cliente: { nome: $('nome').value, cpf: $('cpf').value, telefone: $('telefone').value, email: $('email').value },
             endereco: { cep: $('cep').value, rua: $('rua').value, numero: $('numero').value, complemento: $('complemento').value, bairro: $('bairro').value, cidade: $('cidade').value, uf: $('uf').value },
           } });
-          Carrinho.limpar();
+          Carrinho.limpar(); guardar('');
           location = r.pagamento || `/pedido.html?c=${encodeURIComponent(r.codigo)}&t=${encodeURIComponent(r.token)}`;
         } catch (err) {
           falha(err.message);
+          if (cupom && /cupom/i.test(err.message)) { cupom = null; mostrarCupom(); }
           btn.disabled = false; btn.textContent = 'Ir para o pagamento';
         }
       });
 
       render();
+      // Cupom vindo de link de campanha (?cupom=CODIGO) ou aplicado antes nesta loja.
+      const doLink = new URLSearchParams(location.search).get('cupom');
+      if (Carrinho.ler().length && (doLink || lembrado())) validarCupom(doLink || lembrado(), { silencioso: !doLink });
     });
   </script>
 </body>

@@ -33,7 +33,7 @@
     abaAtual = aba;
     document.querySelectorAll('#abas button').forEach((b) => b.classList.toggle('ativo', b.dataset.aba === aba));
     document.querySelectorAll('[data-painel]').forEach((s) => { s.hidden = s.dataset.painel !== aba; });
-    ({ geral: renderGeral, produtos: renderProdutos, pedidos: renderPedidos, fechamento: () => window.MioFechamento && window.MioFechamento.render($('[data-painel=fechamento]'), { api, toast, esc, brl }) })[aba]();
+    ({ geral: renderGeral, produtos: renderProdutos, pedidos: renderPedidos, cupons: renderCupons, fechamento: () => window.MioFechamento && window.MioFechamento.render($('[data-painel=fechamento]'), { api, toast, esc, brl }) })[aba]();
   }
 
   // ---------------- Visão geral ----------------
@@ -177,7 +177,7 @@
     pedidos = await api('/api/admin/pedidos' + (st ? `?status=${st}` : ''));
     $('#ped-corpo').innerHTML = pedidos.length ? pedidos.map((p) => `
       <tr><td><b>${esc(p.codigo)}</b></td><td>${data(p.criado_em)}</td><td>${esc(p.cliente.nome)}<br><small style="color:var(--texto-2)">${esc(p.cliente.telefone)}</small></td>
-        <td>${esc(p.frete_nome || '')}</td><td class="num">${brl(p.total)}</td><td><span class="st st-${p.status}">${STATUS[p.status] || p.status}</span></td>
+        <td>${esc(p.frete_nome || '')}</td><td class="num">${brl(p.total)}${p.cupom ? `<br><small style="color:var(--verde)">${esc(p.cupom)}</small>` : ''}</td><td><span class="st st-${p.status}">${STATUS[p.status] || p.status}</span></td>
         <td>${p.bling_pedido_id ? `<span class="chip chip-ok">nº ${esc(p.bling_numero || p.bling_pedido_id)}</span>` : p.bling_erro ? '<span class="chip chip-b">erro</span>' : '—'}</td>
         <td><button class="btn btn-pequeno" data-ver="${p.id}">Abrir</button></td></tr>`).join('') : '<tr><td colspan="8" class="carregando">Nenhum pedido ainda.</td></tr>';
   }
@@ -190,7 +190,8 @@
       <p><b>${esc(p.cliente.nome)}</b> · CPF ${esc(p.cliente.cpf)}<br>${esc(p.cliente.email)} · <a href="${whats}" target="_blank" rel="noopener">${esc(p.cliente.telefone)}</a></p>
       <p><b>Entrega:</b> ${esc(p.frete_nome || '')}<br>${end}</p>
       <table class="tabela" style="margin:10px 0">${p.itens.map((i) => `<tr><td>${i.qtd}×</td><td>${esc(i.nome)}<br><small style="color:var(--texto-2)">${esc(i.codigo)}</small></td><td class="num">${brl(i.preco * i.qtd)}</td></tr>`).join('')}
-        <tr><td></td><td>Frete</td><td class="num">${brl(p.frete)}</td></tr><tr><td></td><td><b>Total</b></td><td class="num"><b>${brl(p.total)}</b></td></tr></table>
+        ${p.desconto > 0 ? `<tr><td></td><td>Cupom ${esc(p.cupom)}</td><td class="num" style="color:var(--verde)">− ${brl(p.desconto)}</td></tr>` : ''}
+        <tr><td></td><td>Frete${p.desconto_frete > 0 ? ` <small style="color:var(--verde)">(grátis com ${esc(p.cupom)}, era ${brl(p.desconto_frete)})</small>` : ''}</td><td class="num">${brl(p.frete)}</td></tr><tr><td></td><td><b>Total</b></td><td class="num"><b>${brl(p.total)}</b></td></tr></table>
       <p><b>Mercado Pago:</b> ${p.mp_pagamento ? `pagamento ${esc(p.mp_pagamento)} (${esc(p.mp_status)})` : p.mp_preferencia ? 'link gerado, sem pagamento ainda' : 'sem link (pagamento a combinar)'}</p>
       ${p.bling_erro ? `<div class="aviso aviso-erro">Erro ao enviar ao Bling: ${esc(p.bling_erro)}</div>` : ''}
       <div class="campos" style="margin-top:10px">
@@ -214,6 +215,108 @@
       if (!confirm(`Criar o pedido de venda ${p.codigo} (${brl(p.total)}) no Bling da Mio?`)) return;
       ev.target.disabled = true; ev.target.textContent = 'Enviando…';
       try { await api(`/api/admin/pedidos/${p.id}/bling`, { method: 'POST' }); toast('Pedido criado no Bling'); $('#dlg').close(); carregarPedidos(); } catch (e) { toast(e.message, true); ev.target.disabled = false; ev.target.textContent = 'Enviar ao Bling'; }
+    };
+    $('#dlg').showModal();
+  }
+
+
+  // ---------------- Cupons ----------------
+  const SIT = { valendo: ['chip-ok', 'Valendo'], agendado: ['chip-ag', 'Agendado'], expirado: ['chip-b', 'Expirado'], esgotado: ['chip-a', 'Esgotado'], pausado: ['chip-p', 'Pausado'] };
+  const dataCurta = (d) => (d ? d.split('-').reverse().join('/') : '');
+  const hojeSP = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+  let cupons = [];
+  function formCupom(c = {}) {
+    const tipo = c.tipo || 'percentual';
+    return `
+      <div class="cp-form">
+        <div class="campo"><label for="cp-codigo">Código</label><input id="cp-codigo" value="${esc(c.codigo || '')}" maxlength="30" placeholder="NATAL10" style="text-transform:uppercase" ${c.pedidos ? 'disabled title="Já usado em pedidos"' : ''}></div>
+        <div class="campo"><label for="cp-tipo">Tipo</label><select id="cp-tipo">
+          <option value="percentual" ${tipo === 'percentual' ? 'selected' : ''}>% nos produtos</option>
+          <option value="valor" ${tipo === 'valor' ? 'selected' : ''}>R$ nos produtos</option>
+          <option value="frete_gratis" ${tipo === 'frete_gratis' ? 'selected' : ''}>Frete grátis</option></select></div>
+        <div class="campo" id="cp-valor-c"><label for="cp-valor" id="cp-valor-l">${tipo === 'valor' ? 'Desconto (R$)' : 'Desconto (%)'}</label><input id="cp-valor" inputmode="decimal" value="${c.valor ? String(c.valor).replace('.', ',') : ''}" placeholder="${tipo === 'valor' ? '20,00' : '10'}"></div>
+        <div class="campo"><label for="cp-inicio">Começa em</label><input id="cp-inicio" type="date" value="${esc(c.inicio || '')}"></div>
+        <div class="campo"><label for="cp-expira">Expira em (vale até o fim do dia)</label><input id="cp-expira" type="date" value="${esc(c.expira || '')}"></div>
+        <div class="campo"><label for="cp-minimo">Pedido mínimo em produtos (R$)</label><input id="cp-minimo" inputmode="decimal" value="${c.minimo ? String(c.minimo).replace('.', ',') : ''}" placeholder="sem mínimo"></div>
+        <div class="campo"><label for="cp-limite">Limite de usos no total</label><input id="cp-limite" type="number" min="1" value="${c.limite_usos || ''}" placeholder="sem limite"></div>
+        <div class="campo"><label class="cp-check"><input type="checkbox" id="cp-cpf" ${c.um_por_cpf ? 'checked' : ''}> Uma vez por CPF</label></div>
+        <div class="campo"><label class="cp-check"><input type="checkbox" id="cp-ativo" ${c.ativo === 0 ? '' : 'checked'}> Ativo</label></div>
+        <div class="campo l6"><label for="cp-desc">Texto para o cliente (opcional)</label><input id="cp-desc" maxlength="140" value="${esc(c.descricao || '')}" placeholder="Se vazio, mostramos a regra, ex.: 10% de desconto nos produtos"></div>
+      </div>`;
+  }
+  function ligarForm(raiz) {
+    const tipo = $('#cp-tipo', raiz), valorC = $('#cp-valor-c', raiz);
+    const ajustar = () => { valorC.style.visibility = tipo.value === 'frete_gratis' ? 'hidden' : ''; $('#cp-valor-l', raiz).textContent = tipo.value === 'valor' ? 'Desconto (R$)' : 'Desconto (%)'; };
+    tipo.addEventListener('change', ajustar); ajustar();
+  }
+  const lerForm = (raiz) => ({
+    codigo: $('#cp-codigo', raiz).disabled ? undefined : $('#cp-codigo', raiz).value, tipo: $('#cp-tipo', raiz).value, valor: $('#cp-valor', raiz).value || 0,
+    inicio: $('#cp-inicio', raiz).value || null, expira: $('#cp-expira', raiz).value || null, minimo: $('#cp-minimo', raiz).value || 0,
+    limite_usos: $('#cp-limite', raiz).value || null, um_por_cpf: $('#cp-cpf', raiz).checked, ativo: $('#cp-ativo', raiz).checked, descricao: $('#cp-desc', raiz).value,
+  });
+  async function renderCupons() {
+    const el = $('[data-painel=cupons]');
+    el.innerHTML = `
+      <div class="painel-box" style="margin-top:16px">
+        <h2>Novo cupom</h2>
+        <form id="cp-novo">${formCupom()}
+          <div id="cp-erro" class="aviso aviso-erro" hidden style="margin-top:12px"></div>
+          <button class="btn btn-primario" style="margin-top:14px">Criar cupom</button></form>
+      </div>
+      <div class="tab-wrap"><table class="tabela"><thead><tr><th>Código</th><th>Desconto</th><th>Validade</th><th class="num">Usos</th><th class="num">Vendido com o cupom</th><th>Situação</th><th>Ativo</th><th></th></tr></thead><tbody id="cp-corpo"></tbody></table></div>
+      <p style="font-size:13px;color:var(--texto-2)">Um uso conta quando o pedido é pago (ou fica reservado por 48 h enquanto aguarda o pagamento). Cupom já usado não pode ser excluído: pause para tirar do ar.
+        Para divulgar, use o link do cupom: ele já aplica o desconto no carrinho.</p>`;
+    const novo = $('#cp-novo'); ligarForm(novo);
+    $('#cp-expira', novo).min = hojeSP();
+    novo.addEventListener('submit', async (e) => {
+      e.preventDefault(); $('#cp-erro').hidden = true;
+      try { const c = await api('/api/admin/cupons', { method: 'POST', body: lerForm(novo) }); toast(`Cupom ${c.codigo} criado`); renderCupons(); }
+      catch (err) { $('#cp-erro').textContent = err.message; $('#cp-erro').hidden = false; }
+    });
+    $('#cp-corpo').addEventListener('change', async (e) => {
+      if (!e.target.matches('[data-ativo]')) return;
+      try { await api(`/api/admin/cupons/${e.target.dataset.ativo}`, { method: 'PATCH', body: { ativo: e.target.checked } }); toast(e.target.checked ? 'Cupom ativado' : 'Cupom pausado'); carregarCupons(); }
+      catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
+    });
+    $('#cp-corpo').addEventListener('click', async (e) => {
+      const b = e.target.closest('button[data-acao]'); if (!b) return;
+      const c = cupons.find((x) => x.id === Number(b.dataset.id)); if (!c) return;
+      if (b.dataset.acao === 'editar') editarCupom(c);
+      if (b.dataset.acao === 'link') {
+        const link = `${location.origin}/?cupom=${encodeURIComponent(c.codigo)}`;
+        try { await navigator.clipboard.writeText(link); toast('Link copiado'); } catch { prompt('Copie o link do cupom:', link); }
+      }
+      if (b.dataset.acao === 'excluir') {
+        if (!confirm(`Excluir o cupom ${c.codigo}? Isso não pode ser desfeito.`)) return;
+        try { await api(`/api/admin/cupons/${c.id}`, { method: 'DELETE' }); toast('Cupom excluído'); carregarCupons(); } catch (err) { toast(err.message, true); }
+      }
+    });
+    carregarCupons();
+  }
+  async function carregarCupons() {
+    cupons = await api('/api/admin/cupons');
+    $('#cp-corpo').innerHTML = cupons.length ? cupons.map((c) => {
+      const [cls, rot] = SIT[c.situacao] || SIT.pausado;
+      const validade = c.inicio || c.expira ? `${c.inicio ? `de ${dataCurta(c.inicio)} ` : ''}${c.expira ? `até ${dataCurta(c.expira)}` : 'sem fim'}` : 'Sem data de expiração';
+      return `<tr>
+        <td><span class="cp-cod">${esc(c.codigo)}</span>${c.descricao ? `<br><small style="color:var(--texto-2)">${esc(c.descricao)}</small>` : ''}</td>
+        <td>${esc(c.regra)}${c.um_por_cpf ? '<br><small style="color:var(--texto-2)">uma vez por CPF</small>' : ''}</td>
+        <td>${validade}</td>
+        <td class="num">${c.usos}${c.limite_usos ? ` / ${c.limite_usos}` : ''}${c.reservados ? `<br><small style="color:var(--texto-2)">+${c.reservados} aguardando</small>` : ''}</td>
+        <td class="num">${brl(c.vendas)}${c.descontos ? `<br><small style="color:var(--texto-2)">desconto ${brl(c.descontos)}</small>` : ''}</td>
+        <td><span class="chip ${cls}">${rot}</span></td>
+        <td><label class="interruptor"><input type="checkbox" data-ativo="${c.id}" ${c.ativo ? 'checked' : ''} aria-label="Ativo"><span></span></label></td>
+        <td><div class="cp-acoes"><button class="btn btn-pequeno" data-acao="editar" data-id="${c.id}">Editar</button><button class="btn btn-pequeno" data-acao="link" data-id="${c.id}">Copiar link</button>${c.pedidos ? '' : `<button class="btn btn-pequeno" data-acao="excluir" data-id="${c.id}">Excluir</button>`}</div></td>
+      </tr>`;
+    }).join('') : '<tr><td colspan="8" class="carregando">Nenhum cupom ainda. Crie o primeiro acima.</td></tr>';
+  }
+  function editarCupom(c) {
+    $('#dlg-titulo').textContent = `Editar cupom ${c.codigo}`;
+    $('#dlg-corpo').innerHTML = `${formCupom(c)}<div id="cp-e-erro" class="aviso aviso-erro" hidden style="margin-top:12px"></div><button class="btn btn-primario btn-pequeno" id="cp-salvar" style="margin-top:14px">Salvar</button>`;
+    const raiz = $('#dlg-corpo'); ligarForm(raiz);
+    $('#cp-salvar').onclick = async () => {
+      try { await api(`/api/admin/cupons/${c.id}`, { method: 'PATCH', body: lerForm(raiz) }); toast('Cupom salvo'); $('#dlg').close(); carregarCupons(); }
+      catch (err) { $('#cp-e-erro').textContent = err.message; $('#cp-e-erro').hidden = false; }
     };
     $('#dlg').showModal();
   }

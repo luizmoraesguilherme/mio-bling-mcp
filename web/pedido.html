@@ -47,6 +47,8 @@
           ${p.itens.map((i) => `<div class="linha" style="display:flex;justify-content:space-between;gap:12px;padding:6px 0"><span>${i.qtd}× ${esc(i.nome)}</span><b>${brl(i.preco * i.qtd)}</b></div>`).join('')}
           <hr style="border:0;border-top:1px solid var(--linha)">
           <div style="display:flex;justify-content:space-between"><span>${esc(p.frete_nome || 'Entrega')}</span><span>${p.frete ? brl(p.frete) : 'Grátis'}</span></div>
+          ${p.desconto > 0 ? `<div style="display:flex;justify-content:space-between;color:var(--verde);font-weight:700"><span>Cupom ${esc(p.cupom)}</span><span>− ${brl(p.desconto)}</span></div>` : ''}
+          ${p.desconto_frete > 0 ? `<div style="display:flex;justify-content:space-between;color:var(--verde);font-size:14px"><span>Frete grátis com o cupom ${esc(p.cupom)}</span><span>economia de ${brl(p.desconto_frete)}</span></div>` : ''}
           <div style="display:flex;justify-content:space-between;font-size:20px;font-weight:700;color:var(--azul-escuro);margin-top:8px"><span>Total</span><span>${brl(p.total)}</span></div>
         </div>
         <p style="text-align:center"><a class="btn btn-whats" target="_blank" rel="noopener" href="${linkWhats(`Olá! Sobre meu pedido ${p.codigo}.`)}">Falar sobre este pedido</a></p>

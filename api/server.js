@@ -147,6 +147,17 @@ CREATE TABLE IF NOT EXISTS pedidos (
   obs_interna TEXT,
   criado_em TEXT NOT NULL, atualizado_em TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS cupons (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  codigo TEXT UNIQUE NOT NULL, descricao TEXT DEFAULT '',
+  tipo TEXT NOT NULL,              -- percentual | valor | frete_gratis
+  valor REAL NOT NULL DEFAULT 0,   -- % ou R$ (ignorado no frete grátis)
+  minimo REAL NOT NULL DEFAULT 0,  -- subtotal mínimo dos produtos
+  inicio TEXT, expira TEXT,        -- AAAA-MM-DD, inclusive, horário de São Paulo
+  limite_usos INTEGER,             -- null = sem limite
+  um_por_cpf INTEGER DEFAULT 0, ativo INTEGER DEFAULT 1,
+  criado_em TEXT, atualizado_em TEXT
+);
 CREATE TABLE IF NOT EXISTS eventos (
   id INTEGER PRIMARY KEY AUTOINCREMENT, em TEXT, tipo TEXT, dados TEXT
 );
@@ -156,6 +167,9 @@ CREATE TABLE IF NOT EXISTS eventos (
 // Migração: bancos criados antes da coluna categoria_manual.
 try { db.exec('ALTER TABLE produtos ADD COLUMN categoria_manual INTEGER DEFAULT 0'); } catch { /* já existe */ }
 try { db.exec('ALTER TABLE produtos ADD COLUMN miniatura TEXT'); } catch { /* já existe */ }
+for (const col of ['cupom TEXT', 'desconto REAL DEFAULT 0', 'desconto_frete REAL DEFAULT 0']) {
+  try { db.exec(`ALTER TABLE pedidos ADD COLUMN ${col}`); } catch { /* já existe */ }
+}
 const agora = () => new Date().toISOString();
 const kvGet = (k) => { const r = db.prepare('SELECT v FROM kv WHERE k=?').get(k); return r ? JSON.parse(r.v) : null; };
 const kvSet = (k, v) => db.prepare('INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').run(k, JSON.stringify(v));
@@ -475,6 +489,84 @@ async function cotarFrete(cep, itens) {
 }
 
 // ---------------------------------------------------------------------------
+// Cupons de desconto
+// ---------------------------------------------------------------------------
+const TIPOS_CUPOM = ['percentual', 'valor', 'frete_gratis'];
+const hojeSP = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+const dataBR = (d) => d ? d.split('-').reverse().join('/') : '';
+const brl = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const normCupom = (c) => String(c || '').trim().toUpperCase().replace(/\s+/g, '');
+// Conta como uso: pedido pago/enviado/entregue, ou aguardando pagamento dentro das 48 h do link do Mercado Pago.
+const USO_SQL = `(status IN ('pago','enviado','entregue') OR (status='aguardando_pagamento' AND criado_em > ?))`;
+const limiteAguardando = () => new Date(Date.now() - 48 * 3600e3).toISOString();
+function usosCupom(codigo, cpf) {
+  const total = db.prepare(`SELECT COUNT(*) n FROM pedidos WHERE cupom=? AND ${USO_SQL}`).get(codigo, limiteAguardando()).n;
+  const doCpf = cpf ? db.prepare(`SELECT COUNT(*) n FROM pedidos WHERE cupom=? AND json_extract(cliente,'$.cpf')=? AND ${USO_SQL}`).get(codigo, cpf, limiteAguardando()).n : 0;
+  return { total, doCpf };
+}
+function descreverCupom(c) {
+  const base = c.tipo === 'percentual' ? `${String(c.valor).replace('.', ',')}% de desconto nos produtos` : c.tipo === 'valor' ? `${brl(c.valor)} de desconto nos produtos` : 'Frete grátis';
+  return c.minimo > 0 ? `${base} em compras a partir de ${brl(c.minimo)}` : base;
+}
+// Valida o cupom para o carrinho e devolve os descontos. Erros vêm em linguagem de cliente.
+function aplicarCupom(codigoBruto, { subtotal, frete = 0, freteTipo = null, cpf = '' }) {
+  const codigo = normCupom(codigoBruto);
+  if (!codigo) return null;
+  const c = db.prepare('SELECT * FROM cupons WHERE codigo=?').get(codigo);
+  if (!c || !c.ativo) throw httpErro(400, 'Cupom não encontrado. Confira o código.');
+  const hoje = hojeSP();
+  if (c.inicio && hoje < c.inicio) throw httpErro(400, `Este cupom começa a valer em ${dataBR(c.inicio)}.`);
+  if (c.expira && hoje > c.expira) throw httpErro(400, `Este cupom expirou em ${dataBR(c.expira)}.`);
+  if (subtotal < c.minimo) throw httpErro(400, `Este cupom vale para compras a partir de ${brl(c.minimo)} em produtos.`);
+  const usos = usosCupom(codigo, cpf);
+  if (c.limite_usos && usos.total >= c.limite_usos) throw httpErro(400, 'Este cupom já atingiu o limite de usos.');
+  if (c.um_por_cpf && cpf && usos.doCpf > 0) throw httpErro(400, 'Este cupom já foi usado neste CPF.');
+  let desconto = 0, descontoFrete = 0;
+  if (c.tipo === 'percentual') desconto = Math.round(subtotal * c.valor) / 100;
+  if (c.tipo === 'valor') desconto = c.valor;
+  if (c.tipo === 'frete_gratis') {
+    if (freteTipo === 'retirada') throw httpErro(400, 'Este cupom é de frete grátis e não se aplica à retirada na loja, que já é grátis.');
+    descontoFrete = frete;
+  }
+  // O Mercado Pago não aceita pagamento zerado: os produtos ficam em pelo menos R$ 1,00.
+  desconto = Math.max(0, Math.min(Math.round(desconto * 100) / 100, Math.round((subtotal - 1) * 100) / 100));
+  return { codigo, tipo: c.tipo, descricao: c.descricao || descreverCupom(c), regra: descreverCupom(c), desconto, descontoFrete };
+}
+function lerCupomAdmin(b, atual = {}) {
+  const v = { ...atual };
+  if (b.codigo !== undefined) {
+    v.codigo = normCupom(b.codigo);
+    if (!/^[A-Z0-9_-]{3,30}$/.test(v.codigo)) throw httpErro(400, 'Código: use de 3 a 30 letras, números, hífen ou sublinhado, sem espaços.');
+  }
+  if (b.tipo !== undefined) { if (!TIPOS_CUPOM.includes(b.tipo)) throw httpErro(400, 'Tipo de cupom inválido.'); v.tipo = b.tipo; }
+  if (b.valor !== undefined) v.valor = Math.round(Number(String(b.valor).replace(',', '.')) * 100) / 100 || 0;
+  if (b.minimo !== undefined) v.minimo = Math.round(Number(String(b.minimo || 0).replace(',', '.')) * 100) / 100 || 0;
+  if (b.descricao !== undefined) v.descricao = String(b.descricao || '').trim().slice(0, 140);
+  for (const k of ['inicio', 'expira']) if (b[k] !== undefined) {
+    v[k] = b[k] ? String(b[k]).slice(0, 10) : null;
+    if (v[k] && !/^\d{4}-\d{2}-\d{2}$/.test(v[k])) throw httpErro(400, 'Data inválida.');
+  }
+  if (b.limite_usos !== undefined) v.limite_usos = b.limite_usos === '' || b.limite_usos === null ? null : Math.max(1, Math.floor(Number(b.limite_usos))) || null;
+  if (b.um_por_cpf !== undefined) v.um_por_cpf = b.um_por_cpf ? 1 : 0;
+  if (b.ativo !== undefined) v.ativo = b.ativo ? 1 : 0;
+  if (!v.codigo || !v.tipo) throw httpErro(400, 'Informe o código e o tipo do cupom.');
+  if (v.tipo === 'percentual' && !(v.valor > 0 && v.valor <= 90)) throw httpErro(400, 'Desconto em % deve ficar entre 0,01 e 90.');
+  if (v.tipo === 'valor' && !(v.valor > 0)) throw httpErro(400, 'Informe o valor do desconto em reais.');
+  if (v.tipo === 'frete_gratis') v.valor = 0;
+  if (v.inicio && v.expira && v.expira < v.inicio) throw httpErro(400, 'A data de expiração precisa ser depois do início.');
+  return v;
+}
+function cupomAdmin(c) {
+  const lim = limiteAguardando();
+  const uso = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(total),0) vendas, COALESCE(SUM(desconto + desconto_frete),0) descontos FROM pedidos WHERE cupom=? AND status IN ('pago','enviado','entregue')`).get(c.codigo);
+  const reservados = db.prepare(`SELECT COUNT(*) n FROM pedidos WHERE cupom=? AND status='aguardando_pagamento' AND criado_em > ?`).get(c.codigo, lim).n;
+  const qualquer = db.prepare('SELECT COUNT(*) n FROM pedidos WHERE cupom=?').get(c.codigo).n;
+  const hoje = hojeSP();
+  const situacao = !c.ativo ? 'pausado' : c.expira && hoje > c.expira ? 'expirado' : c.inicio && hoje < c.inicio ? 'agendado' : c.limite_usos && uso.n + reservados >= c.limite_usos ? 'esgotado' : 'valendo';
+  return { ...c, regra: descreverCupom(c), situacao, usos: uso.n, reservados, vendas: uso.vendas, descontos: uso.descontos, pedidos: qualquer };
+}
+
+// ---------------------------------------------------------------------------
 // Mercado Pago
 // ---------------------------------------------------------------------------
 async function mp(method, rota, body) {
@@ -494,7 +586,10 @@ async function criarPreferencia(pedido) {
   const volta = `${CFG.publicUrl}/pedido.html?c=${pedido.codigo}&t=${pedido.token}`;
   const https = CFG.publicUrl.startsWith('https://');
   const pref = await mp('POST', '/checkout/preferences', {
-    items: itens.map((i) => ({ id: String(i.id), title: i.nome.slice(0, 250), quantity: i.qtd, unit_price: i.preco, currency_id: 'BRL' })),
+    // Com cupom, o MP recebe uma linha só com o valor já descontado (não aceita item negativo).
+    items: pedido.desconto > 0
+      ? [{ id: pedido.codigo, title: `Pedido ${pedido.codigo} – ${itens.reduce((n, i) => n + i.qtd, 0)} item(ns), cupom ${pedido.cupom}`.slice(0, 250), quantity: 1, unit_price: Math.round((pedido.subtotal - pedido.desconto) * 100) / 100, currency_id: 'BRL' }]
+      : itens.map((i) => ({ id: String(i.id), title: i.nome.slice(0, 250), quantity: i.qtd, unit_price: i.preco, currency_id: 'BRL' })),
     shipments: pedido.frete > 0 ? { cost: pedido.frete, mode: 'not_specified' } : undefined,
     payer: { name: cliente.nome, email: cliente.email },
     external_reference: pedido.codigo,
@@ -560,12 +655,13 @@ async function enviarPedidoBling(id) {
         numeroLoja: pedido.codigo,
         ...(CFG.blingLojaId ? { loja: { id: CFG.blingLojaId } } : {}),
         itens: JSON.parse(pedido.itens).map((i) => ({ produto: { id: i.id }, codigo: i.codigo, descricao: i.nome, unidade: 'UN', quantidade: i.qtd, valor: i.preco })),
+        ...(pedido.desconto > 0 ? { desconto: { valor: pedido.desconto, unidade: 'REAL' } } : {}),
         transporte: {
           fretePorConta: 0, frete: pedido.frete,
           ...(end ? { etiqueta: { nome: cliente.nome, endereco: end.rua, numero: end.numero, complemento: end.complemento || '', municipio: end.cidade, uf: end.uf, cep: end.cep, bairro: end.bairro } } : {}),
         },
         parcelas: [{ dataVencimento: hoje, valor: pedido.total, observacoes: `Mercado Pago ${pedido.mp_pagamento || ''}`.trim() }],
-        observacoes: `Loja própria — ${pedido.codigo} — ${pedido.frete_nome || ''}`,
+        observacoes: `Loja própria — ${pedido.codigo} — ${pedido.frete_nome || ''}${pedido.cupom ? ` — cupom ${pedido.cupom}` : ''}`,
         observacoesInternas: `Pagamento MP ${pedido.mp_pagamento || '-'}`,
       },
     });
@@ -739,6 +835,19 @@ async function rotear(req, res, url) {
     return send(res, 200, await cotarFrete(b.cep, montarItens(b.itens)));
   }
 
+  if (p === '/api/cupom' && m === 'POST') {
+    limitar(req, 'cupom', 20, 10 * 60e3);
+    const b = await readJson(req);
+    const itens = montarItens(b.itens);
+    const subtotal = Math.round(itens.reduce((s, { p: pr, qtd }) => s + pr.preco * qtd, 0) * 100) / 100;
+    let frete = 0;
+    const cep = String(b.cep || '').replace(/\D/g, '');
+    if (b.frete_tipo && cep.length === 8) frete = (await cotarFrete(cep, itens)).find((o) => o.tipo === b.frete_tipo)?.valor || 0;
+    const r = aplicarCupom(b.codigo, { subtotal, frete, freteTipo: b.frete_tipo || null });
+    if (!r) throw httpErro(400, 'Digite o código do cupom.');
+    return send(res, 200, r);
+  }
+
   if (p === '/api/pedidos' && m === 'POST') {
     limitar(req, 'pedido', 8, 10 * 60e3);
     const b = await readJson(req);
@@ -760,14 +869,17 @@ async function rotear(req, res, url) {
     }
     const linhas = itens.map(({ p: pr, qtd }) => ({ id: pr.id, codigo: pr.codigo, nome: pr.titulo_site || pr.nome, preco: pr.preco, qtd }));
     const subtotal = Math.round(linhas.reduce((s, i) => s + i.preco * i.qtd, 0) * 100) / 100;
-    const total = Math.round((subtotal + frete.valor) * 100) / 100;
+    const cupom = b.cupom ? aplicarCupom(b.cupom, { subtotal, frete: frete.valor, freteTipo: frete.tipo, cpf: cliente.cpf }) : null;
+    const desconto = cupom?.desconto || 0, descontoFrete = cupom?.descontoFrete || 0;
+    const freteCobrado = Math.round((frete.valor - descontoFrete) * 100) / 100;
+    const total = Math.round((subtotal - desconto + freteCobrado) * 100) / 100;
     const token = crypto.randomBytes(12).toString('base64url');
     const t = agora();
-    const info = db.prepare(`INSERT INTO pedidos(codigo,token,cliente,endereco,itens,subtotal,frete,frete_tipo,frete_nome,total,criado_em,atualizado_em)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run('tmp-' + token, token, JSON.stringify(cliente), endereco && JSON.stringify(endereco), JSON.stringify(linhas), subtotal, frete.valor, frete.tipo, frete.nome, total, t, t);
+    const info = db.prepare(`INSERT INTO pedidos(codigo,token,cliente,endereco,itens,subtotal,frete,frete_tipo,frete_nome,total,cupom,desconto,desconto_frete,criado_em,atualizado_em)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run('tmp-' + token, token, JSON.stringify(cliente), endereco && JSON.stringify(endereco), JSON.stringify(linhas), subtotal, freteCobrado, frete.tipo, frete.nome, total, cupom?.codigo || null, desconto, descontoFrete, t, t);
     const codigo = `MIO${1000 + Number(info.lastInsertRowid)}`;
     db.prepare('UPDATE pedidos SET codigo=? WHERE id=?').run(codigo, info.lastInsertRowid);
-    evento('pedido_criado', { codigo, total });
+    evento('pedido_criado', { codigo, total, ...(cupom ? { cupom: cupom.codigo, desconto: desconto + descontoFrete } : {}) });
     const pedido = db.prepare('SELECT * FROM pedidos WHERE id=?').get(info.lastInsertRowid);
     let pagamento = null;
     if (CFG.mpToken) {
@@ -785,7 +897,7 @@ async function rotear(req, res, url) {
     const atual = db.prepare('SELECT * FROM pedidos WHERE id=?').get(ped.id);
     return send(res, 200, {
       codigo: atual.codigo, status: atual.status, criado_em: atual.criado_em, itens: JSON.parse(atual.itens), subtotal: atual.subtotal,
-      frete: atual.frete, frete_nome: atual.frete_nome, total: atual.total, pagamento: atual.status === 'aguardando_pagamento' ? atual.mp_link : null,
+      frete: atual.frete, frete_nome: atual.frete_nome, total: atual.total, cupom: atual.cupom, desconto: atual.desconto, desconto_frete: atual.desconto_frete, pagamento: atual.status === 'aguardando_pagamento' ? atual.mp_link : null,
       cliente: { nome: JSON.parse(atual.cliente).nome },
     });
   }
@@ -925,6 +1037,38 @@ async function rotear(req, res, url) {
     return send(res, 200, { ok: true, encontrado: true, status: pg.status });
   }
 
+  if (p === '/api/admin/cupons' && m === 'GET') {
+    return send(res, 200, db.prepare('SELECT * FROM cupons ORDER BY ativo DESC, id DESC').all().map(cupomAdmin));
+  }
+  if (p === '/api/admin/cupons' && m === 'POST') {
+    const v = lerCupomAdmin(await readJson(req), { ativo: 1, um_por_cpf: 0, valor: 0, minimo: 0, inicio: null, expira: null, limite_usos: null, descricao: '' });
+    if (db.prepare('SELECT 1 FROM cupons WHERE codigo=?').get(v.codigo)) throw httpErro(409, `Já existe um cupom ${v.codigo}.`);
+    const t = agora();
+    const info = db.prepare('INSERT INTO cupons(codigo,descricao,tipo,valor,minimo,inicio,expira,limite_usos,um_por_cpf,ativo,criado_em,atualizado_em) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(v.codigo, v.descricao, v.tipo, v.valor, v.minimo, v.inicio, v.expira, v.limite_usos, v.um_por_cpf, v.ativo, t, t);
+    evento('cupom_criado', { codigo: v.codigo, tipo: v.tipo, valor: v.valor, expira: v.expira });
+    return send(res, 201, cupomAdmin(db.prepare('SELECT * FROM cupons WHERE id=?').get(info.lastInsertRowid)));
+  }
+  if ((mm = /^\/api\/admin\/cupons\/(\d+)$/.exec(p)) && (m === 'PATCH' || m === 'DELETE')) {
+    const c = db.prepare('SELECT * FROM cupons WHERE id=?').get(Number(mm[1]));
+    if (!c) throw httpErro(404, 'Cupom não encontrado.');
+    const usado = db.prepare('SELECT COUNT(*) n FROM pedidos WHERE cupom=?').get(c.codigo).n;
+    if (m === 'DELETE') {
+      if (usado) throw httpErro(409, 'Este cupom já foi usado em pedidos. Pause em vez de excluir, para manter o histórico.');
+      db.prepare('DELETE FROM cupons WHERE id=?').run(c.id);
+      evento('cupom_excluido', { codigo: c.codigo });
+      return send(res, 200, { ok: true });
+    }
+    const b = await readJson(req);
+    if (b.codigo !== undefined && normCupom(b.codigo) !== c.codigo && usado) throw httpErro(409, 'O código não pode mudar depois de usado em pedidos.');
+    const v = lerCupomAdmin(b, c);
+    if (v.codigo !== c.codigo && db.prepare('SELECT 1 FROM cupons WHERE codigo=?').get(v.codigo)) throw httpErro(409, `Já existe um cupom ${v.codigo}.`);
+    db.prepare('UPDATE cupons SET codigo=?,descricao=?,tipo=?,valor=?,minimo=?,inicio=?,expira=?,limite_usos=?,um_por_cpf=?,ativo=?,atualizado_em=? WHERE id=?')
+      .run(v.codigo, v.descricao, v.tipo, v.valor, v.minimo, v.inicio, v.expira, v.limite_usos, v.um_por_cpf, v.ativo, agora(), c.id);
+    evento('cupom_editado', { codigo: v.codigo, ...b });
+    return send(res, 200, cupomAdmin(db.prepare('SELECT * FROM cupons WHERE id=?').get(c.id)));
+  }
+
   if (p === '/api/admin/eventos' && m === 'GET') {
     return send(res, 200, db.prepare('SELECT * FROM eventos ORDER BY id DESC LIMIT 100').all());
   }
@@ -966,4 +1110,4 @@ if (require.main === module) {
   for (const r of db.prepare('SELECT id, nome FROM produtos WHERE categoria_manual=0').all()) db.prepare('UPDATE produtos SET categoria_site=? WHERE id=?').run(sugerirCategoria(r.nome), r.id);
   if (tokens?.refresh_token) setTimeout(() => sincronizar(), 5000);
 }
-module.exports = { server, db, CFG, fx, sugerirCategoria, problemas, cpfValido, limparHtml };
+module.exports = { server, db, CFG, fx, sugerirCategoria, problemas, cpfValido, limparHtml, aplicarCupom };

@@ -66,6 +66,8 @@
 
   // ---------- carrinho (localStorage, com fallback em memória) ----------
   let memoria = [];
+  // Link de campanha (?cupom=CODIGO) em qualquer página: o carrinho aplica depois.
+  try { const cp = new URLSearchParams(location.search).get('cupom'); if (cp) localStorage.setItem('mio_cupom', cp.trim().toUpperCase()); } catch {}
   const Carrinho = {
     ler() { try { return JSON.parse(localStorage.getItem('mio_carrinho') || '[]'); } catch { return memoria; } },
     salvar(itens) { memoria = itens; try { localStorage.setItem('mio_carrinho', JSON.stringify(itens)); } catch { /* modo privado */ } atualizarContador(); },
