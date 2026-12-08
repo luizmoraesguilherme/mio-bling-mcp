@@ -161,10 +161,15 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
   async function syncMp(ini, fim, margem = 3) {
     if (!CFG.mpToken) throw new Error('Sem MP_ACCESS_TOKEN configurado.');
     const begin = `${somarDias(ini, -margem)}T00:00:00.000-03:00`, end = `${somarDias(fim, margem)}T23:59:59.999-03:00`;
-    let offset = 0, total = Infinity, n = 0;
+    let n = 0;
     const em = agora();
+    // 1ª passada: aprovados (pela data de aprovação). 2ª: os que nunca foram aprovados — cancelados, pendentes,
+    // recusados — pela data de criação. Servem só para explicar pedidos do Bling sem pagamento; não entram nas somas.
+    for (const [range, status] of [['date_approved', null], ['date_created', 'cancelled'], ['date_created', 'pending'], ['date_created', 'rejected']]) {
+    let offset = 0, total = Infinity;
     while (offset < total && offset < 10000) {
-      const q = new URLSearchParams({ sort: 'date_approved', criteria: 'asc', range: 'date_approved', begin_date: begin, end_date: end, limit: '100', offset: String(offset) });
+      const q = new URLSearchParams({ sort: range, criteria: 'asc', range, begin_date: begin, end_date: end, limit: '100', offset: String(offset) });
+      if (status) q.set('status', status);
       const r = await mpGet(`/v1/payments/search?${q}`);
       total = r.paging?.total ?? 0;
       const lista = r.results || [];
@@ -175,6 +180,7 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
       }
       if (!lista.length) break;
       offset += lista.length;
+    }
     }
     return n;
   }
@@ -328,18 +334,48 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
       FROM fx_bling WHERE loja IN (${ph}) AND numero_loja <> '' GROUP BY numero_loja`).all(...lojasMl);
     const blingPor = new Map(blings.map((b) => [b.numero_loja, b]));
     const pagoPor = new Map(pagos.map((p) => [p.pedido, p]));
+    // Pagamentos do ML que não contam como venda (cancelados, recusados, pendentes) e os devolvidos, para explicar divergências.
+    const naoPagos = db.prepare(`SELECT pedido, status, status_det, valor, reembolsado, ${DIA_MP} dia FROM fx_mp WHERE canal='ml' AND (status NOT IN ${PAGOS} OR status IN ('refunded','charged_back'))`).all();
+    const naoPagoPor = new Map();
+    for (const x of naoPagos) { const l = naoPagoPor.get(x.pedido) || []; l.push(x); naoPagoPor.set(x.pedido, l); }
+    const MOTIVO = {
+      cancelled: ['cancelado', 'Venda cancelada no Mercado Livre'], rejected: ['cancelado', 'Pagamento recusado (venda não se concretizou)'],
+      pending: ['pendente', 'Pagamento ainda pendente no Mercado Livre'], refunded: ['devolucao', 'Venda devolvida/reembolsada no Mercado Livre'],
+      charged_back: ['devolucao', 'Contestação (chargeback) no Mercado Livre'], in_process: ['pendente', 'Pagamento em análise no Mercado Livre'],
+    };
+    const motivoDe = (lista) => {
+      const ordem = ['refunded', 'charged_back', 'cancelled', 'rejected', 'pending', 'in_process'];
+      const st = ordem.find((o) => lista.some((x) => x.status === o));
+      return st ? { motivo: MOTIVO[st][0], motivo_txt: MOTIVO[st][1] } : {};
+    };
+    // Pedido do Bling com número de pacote: procura um pagamento não aprovado/devolvido de mesmo valor em até 2 dias.
+    const usadosNp = new Set();
+    const motivoPorValor = (b) => {
+      const c = naoPagos.find((x) => !usadosNp.has(x) && !pagoPor.has(x.pedido) && Math.abs(r2(x.valor) - r2(b.valor)) <= 0.01 && x.dia && diasEntre(b.data, x.dia) <= 2);
+      if (!c) return {};
+      usadosNp.add(c);
+      const m = motivoDe([c]);
+      return m.motivo ? { motivo: m.motivo, motivo_txt: `${m.motivo_txt} (provável: mesmo valor e data, pedido ${c.pedido})` } : {};
+    };
 
     const semBling = [], valorDif = [], canceladoNoBling = [], devolvidoAtivo = [];
     for (const p of pagos) {
       const vendido = r2(p.valor - p.reembolsado);
       const b = blingPor.get(p.pedido);
-      if (!b) { if (vendido > 0) semBling.push({ pedido: p.pedido, valor: r2(p.valor), aprovado: p.aprovado, dia: diaSp(p.aprovado), descricao: p.descricao, grupo: p.grupo, mes: p.mes }); continue; }
+      if (!b) {
+        if (vendido > 0) {
+          const st = db.prepare('SELECT GROUP_CONCAT(DISTINCT status) s FROM fx_mp WHERE pedido=?').get(p.pedido).s || '';
+          const m = st.includes('in_mediation') ? { motivo: 'mediacao', motivo_txt: 'Em mediação/reclamação no Mercado Livre' } : p.reembolsado > 0 ? { motivo: 'devolucao', motivo_txt: `Devolução parcial de ${brl(p.reembolsado)}` } : {};
+          semBling.push({ pedido: p.pedido, valor: r2(p.valor), aprovado: p.aprovado, dia: diaSp(p.aprovado), descricao: p.descricao, grupo: p.grupo, mes: p.mes, ...m });
+        }
+        continue;
+      }
       if (!dentro(p.mes)) continue;
-      if (p.reembolsado > 0 && b.sv !== 2) devolvidoAtivo.push({ pedido: p.pedido, bling: b.numero, valor: r2(p.valor), devolvido: r2(p.reembolsado), data: b.data });
+      if (p.reembolsado > 0 && b.sv !== 2) devolvidoAtivo.push({ pedido: p.pedido, bling: b.numero, valor: r2(p.valor), devolvido: r2(p.reembolsado), data: b.data, motivo: 'devolucao', motivo_txt: vendido > 0 ? 'Devolução parcial' : 'Devolução total' });
       if (b.sv === 2 && vendido > 0) canceladoNoBling.push({ pedido: p.pedido, bling: b.numero, valor: r2(p.valor) });
-      else if (Math.abs(r2(b.tp) - r2(p.valor)) > 0.01) valorDif.push({ pedido: p.pedido, bling: b.numero, valor_ml: r2(p.valor), valor_bling: r2(b.tp), diferenca: r2(b.tp - p.valor) });
+      else if (Math.abs(r2(b.tp) - r2(p.valor)) > 0.01) valorDif.push({ pedido: p.pedido, bling: b.numero, valor_ml: r2(p.valor), valor_bling: r2(b.tp), diferenca: r2(b.tp - p.valor), ...(p.reembolsado > 0 ? { motivo: 'devolucao', motivo_txt: `Devolução parcial de ${brl(p.reembolsado)}` } : {}) });
     }
-    let semPagamento = blings.filter((b) => b.sv !== 2 && !pagoPor.has(b.numero_loja)).map((b) => ({ bling: b.numero, pedido: b.numero_loja, data: b.data, valor: r2(b.tp), mes: b.mes }));
+    let semPagamento = blings.filter((b) => b.sv !== 2 && !pagoPor.has(b.numero_loja)).map((b) => ({ bling: b.numero, pedido: b.numero_loja, data: b.data, valor: r2(b.tp), mes: b.mes, ...(naoPagoPor.has(b.numero_loja) ? motivoDe(naoPagoPor.get(b.numero_loja)) : {}) }));
 
     // 2ª passada: carrinhos
     const casados = [];
@@ -361,17 +397,30 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
       if (p) { usadosMp.add(p.pedido); usadosBl.add(b.pedido); casados.push({ bling: b.bling, pacote: b.pedido, pedidos_ml: p.pedido, valor: b.valor, data: b.data, mes: b.mes, como: 'mesmo valor e data' }); }
     }
     const restoMp = semBling.filter((x) => !usadosMp.has(x.pedido) && dentro(x.mes)).map(({ grupo, dia, mes: _m, ...x }) => x);
-    semPagamento = semPagamento.filter((x) => !usadosBl.has(x.pedido) && dentro(x.mes)).map(({ mes: _m, ...x }) => x);
+    semPagamento = semPagamento.filter((x) => !usadosBl.has(x.pedido) && dentro(x.mes)).map(({ mes: _m, ...x }) => (x.motivo ? x : { ...x, ...motivoPorValor(x) }));
     const casadosMes = casados.filter((x) => dentro(x.mes)).map(({ mes: _m, ...x }) => x);
     const tot = (l, k = 'valor') => r2(l.reduce((s, x) => s + x[k], 0));
-    return {
-      pagos_sem_pedido_bling: { qtd: restoMp.length, valor: tot(restoMp), itens: restoMp.slice(0, limite) },
-      bling_sem_pagamento: { qtd: semPagamento.length, valor: tot(semPagamento), itens: semPagamento.slice(0, limite), obs: 'Pedido no Bling sem pagamento correspondente no Mercado Pago, nem por número, nem como carrinho de mesmo valor e data.' },
-      valor_diferente: { qtd: valorDif.length, diferenca: tot(valorDif, 'diferenca'), itens: valorDif.slice(0, limite) },
-      cancelado_no_bling: { qtd: canceladoNoBling.length, valor: tot(canceladoNoBling), itens: canceladoNoBling.slice(0, limite) },
-      devolvido_ativo_no_bling: { qtd: devolvidoAtivo.length, valor: tot(devolvidoAtivo, 'devolvido'), itens: devolvidoAtivo.slice(0, limite), obs: 'Venda devolvida (reembolsada) no Mercado Livre, mas o pedido segue ativo no Bling. Normalmente precisa cancelar o pedido ou emitir a nota de devolução.' },
-      casados_por_valor: { qtd: casadosMes.length, valor: tot(casadosMes), itens: casadosMes.slice(0, limite), obs: 'Pedidos do Bling com número de pacote, casados com o grupo de pagamentos do mesmo checkout ou com um pagamento de mesmo valor e data (até 2 dias). Com o app do Mercado Livre dá para confirmar pelo número do pacote.' },
+    // Quanto de cada lista é explicado por cancelamento/devolução/pendência no ML (marcados) e quanto sobra para investigar.
+    const marcar = (g, k = 'valor') => {
+      const exp = g.itens.filter((x) => x.motivo);
+      const por = {};
+      for (const x of exp) { const m = (por[x.motivo] ||= { qtd: 0, valor: 0 }); m.qtd++; m.valor = r2(m.valor + (x[k] || 0)); }
+      g.explicados = { qtd: exp.length, valor: tot(exp, k), por_motivo: por };
+      g.investigar = { qtd: g.itens.length - exp.length, valor: r2(tot(g.itens, k) - tot(exp, k)) };
+      g.itens.sort((a, b) => (a.motivo ? 1 : 0) - (b.motivo ? 1 : 0));
+      return g;
     };
+    const lim = (g) => ({ ...g, itens: g.itens.slice(0, limite) });
+    const res = {
+      pagos_sem_pedido_bling: { qtd: restoMp.length, valor: tot(restoMp), itens: restoMp },
+      bling_sem_pagamento: { qtd: semPagamento.length, valor: tot(semPagamento), itens: semPagamento, obs: 'Pedido no Bling sem pagamento correspondente no Mercado Pago, nem por número, nem como carrinho de mesmo valor e data.' },
+      valor_diferente: { qtd: valorDif.length, diferenca: tot(valorDif, 'diferenca'), itens: valorDif },
+      cancelado_no_bling: { qtd: canceladoNoBling.length, valor: tot(canceladoNoBling), itens: canceladoNoBling },
+      devolvido_ativo_no_bling: { qtd: devolvidoAtivo.length, valor: tot(devolvidoAtivo, 'devolvido'), itens: devolvidoAtivo, obs: 'Venda devolvida (reembolsada) no Mercado Livre, mas o pedido segue ativo no Bling. Normalmente precisa cancelar o pedido ou emitir a nota de devolução.' },
+      casados_por_valor: { qtd: casadosMes.length, valor: tot(casadosMes), itens: casadosMes, obs: 'Pedidos do Bling com número de pacote, casados com o grupo de pagamentos do mesmo checkout ou com um pagamento de mesmo valor e data (até 2 dias). Com o app do Mercado Livre dá para confirmar pelo número do pacote.' },
+    };
+    for (const k of Object.keys(res)) marcar(res[k], k === 'devolvido_ativo_no_bling' ? 'devolvido' : k === 'valor_diferente' ? 'diferenca' : 'valor');
+    return Object.fromEntries(Object.entries(res).map(([k, g]) => [k, lim(g)]));
   }
 
   // Situação da sincronização que cobre o período: a mais recente de cada fonte cujo intervalo contém o período inteiro.
@@ -693,12 +742,12 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
       else if (tipo === 'divergencias') {
         const c = conferirMl(P, 100000);
         linhas = [
-          ...c.pagos_sem_pedido_bling.itens.map((x) => ({ tipo: 'Pago no ML sem pedido no Bling', pedido: x.pedido, bling: '', valor_ml: x.valor, valor_bling: '', data: x.aprovado })),
-          ...c.cancelado_no_bling.itens.map((x) => ({ tipo: 'Pago no ML, cancelado no Bling', pedido: x.pedido, bling: x.bling, valor_ml: x.valor, valor_bling: '', data: '' })),
-          ...c.devolvido_ativo_no_bling.itens.map((x) => ({ tipo: 'Devolvido no ML, ativo no Bling', pedido: x.pedido, bling: x.bling, valor_ml: x.valor, valor_bling: x.valor, data: x.data })),
-          ...c.valor_diferente.itens.map((x) => ({ tipo: 'Valor diferente', pedido: x.pedido, bling: x.bling, valor_ml: x.valor_ml, valor_bling: x.valor_bling, data: '' })),
-          ...c.bling_sem_pagamento.itens.map((x) => ({ tipo: 'No Bling sem pagamento no ML', pedido: x.pedido, bling: x.bling, valor_ml: '', valor_bling: x.valor, data: x.data })),
-          ...c.casados_por_valor.itens.map((x) => ({ tipo: `Carrinho casado por ${x.como}`, pedido: x.pedidos_ml, bling: x.bling, valor_ml: x.valor, valor_bling: x.valor, data: x.data })),
+          ...c.pagos_sem_pedido_bling.itens.map((x) => ({ tipo: 'Pago no ML sem pedido no Bling', pedido: x.pedido, bling: '', valor_ml: x.valor, valor_bling: '', data: x.aprovado, motivo: x.motivo_txt || 'investigar' })),
+          ...c.cancelado_no_bling.itens.map((x) => ({ tipo: 'Pago no ML, cancelado no Bling', pedido: x.pedido, bling: x.bling, valor_ml: x.valor, valor_bling: '', data: '', motivo: '' })),
+          ...c.devolvido_ativo_no_bling.itens.map((x) => ({ tipo: 'Devolvido no ML, ativo no Bling', pedido: x.pedido, bling: x.bling, valor_ml: x.valor, valor_bling: x.valor, data: x.data, motivo: x.motivo_txt })),
+          ...c.valor_diferente.itens.map((x) => ({ tipo: 'Valor diferente', pedido: x.pedido, bling: x.bling, valor_ml: x.valor_ml, valor_bling: x.valor_bling, data: '', motivo: x.motivo_txt || 'investigar' })),
+          ...c.bling_sem_pagamento.itens.map((x) => ({ tipo: 'No Bling sem pagamento no ML', pedido: x.pedido, bling: x.bling, valor_ml: '', valor_bling: x.valor, data: x.data, motivo: x.motivo_txt || 'investigar' })),
+          ...c.casados_por_valor.itens.map((x) => ({ tipo: `Carrinho casado por ${x.como}`, pedido: x.pedidos_ml, bling: x.bling, valor_ml: x.valor, valor_bling: x.valor, data: x.data, motivo: '' })),
         ];
       } else throw httpErro(400, 'Tipo inválido.');
       res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="fechamento-${mes}-${tipo}.csv"`, 'Cache-Control': 'no-store' });
@@ -805,7 +854,7 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
       send(res, 200, {
         periodo: f.periodo, sincronizacao: f.sincronizacao, total: f.total,
         canais: f.canais.map((x) => ({ canal: x.canal, qtd: x.qtd, bruto: x.bruto, devolucoes: x.devolucoes, qtd_devolvidos: x.qtd_devolvidos, bling: x.bling && { qtd: x.bling.qtd, total_produtos: x.bling.total_produtos, cancelados: x.bling.cancelados }, dif_bling: x.dif_bling })),
-        conferencia: Object.fromEntries(Object.entries(c).map(([k, v]) => [k, { qtd: v.qtd, valor: v.valor ?? v.diferenca, amostra: v.itens.slice(0, 8) }])),
+        conferencia: Object.fromEntries(Object.entries(c).map(([k, v]) => [k, { qtd: v.qtd, valor: v.valor ?? v.diferenca, explicados: v.explicados, investigar: v.investigar, amostra: v.itens.slice(0, 8) }])),
         por_dia: (f.por_dia || []).map((d) => ({ dia: d.dia, dif: d.dif_bling, ml_dev: d.ml.devolucoes, ml: [d.ml.qtd, d.ml.bruto], bl_ml: [d.bling.ml.qtd, d.bling.ml.total], sh: [d.shopee.qtd, d.shopee.bruto], bl_sh: [d.bling.shopee.qtd, d.bling.shopee.total], lj: [d.loja.qtd, d.loja.bruto], bl_lj: [d.bling.loja.qtd, d.bling.loja.total] })),
         lojas: db.prepare('SELECT * FROM fx_lojas').all(),
         reembolsos_ml: db.prepare(`SELECT status, COUNT(*) n, SUM(valor) v, SUM(reembolsado) r FROM fx_mp WHERE canal='ml' AND ${DIA_MP} BETWEEN ? AND ? GROUP BY status`).all(f.periodo.ini, f.periodo.fim),

@@ -120,6 +120,8 @@
     const taxasMl = [['Tarifa de venda ML', ml.tarifa_venda, COR.tarifa], ['Envio / Full', ml.envio, COR.envio], ['Taxas Mercado Pago', ml.taxa_mp, COR.mp], ['Outras', ml.outras, COR.outras]];
     const somaT = taxasMl.reduce((a, x) => a + x[1], 0) || 1;
     const cf = f.conferencia_ml;
+    const NOME_MOTIVO = { devolucao: 'devolução', cancelado: 'cancelado no ML', pendente: 'pagamento pendente', mediacao: 'em mediação' };
+    const selo = (g) => (g.explicados && g.explicados.qtd ? `<small class="fx-selo">${Object.entries(g.explicados.por_motivo).map(([m, x]) => `${x.qtd} ${NOME_MOTIVO[m] || m}`).join(' · ')}${g.investigar.qtd ? ` · <b>${g.investigar.qtd} para investigar</b>` : ''}</small>` : '');
 
     corpo.innerHTML = `
       ${semDados ? `<div class="aviso aviso-info">Este período ainda não foi carregado. Clique em <b>Atualizar dados</b>: leva de 1 a 3 minutos.</div>` : ''}
@@ -159,11 +161,11 @@
         <div class="painel-box">
           <h2>Conferência Mercado Livre × Bling</h2>
           <div class="fx-confere">
-            <button data-tipo="pagos_sem_pedido_bling"><span>Pagos no ML sem pedido no Bling</span><b>${cf.pagos_sem_pedido_bling.qtd} · ${brl(cf.pagos_sem_pedido_bling.valor)}</b></button>
+            <button data-tipo="pagos_sem_pedido_bling"><span>Pagos no ML sem pedido no Bling${selo(cf.pagos_sem_pedido_bling)}</span><b>${cf.pagos_sem_pedido_bling.qtd} · ${brl(cf.pagos_sem_pedido_bling.valor)}</b></button>
             <button data-tipo="cancelado_no_bling"><span>Pagos no ML, cancelados no Bling</span><b>${cf.cancelado_no_bling.qtd} · ${brl(cf.cancelado_no_bling.valor)}</b></button>
-            <button data-tipo="devolvido_ativo_no_bling"><span>Devolvidos no ML, ativos no Bling</span><b>${cf.devolvido_ativo_no_bling.qtd} · ${brl(cf.devolvido_ativo_no_bling.valor)}</b></button>
-            <button data-tipo="valor_diferente"><span>Valor diferente entre ML e Bling</span><b>${cf.valor_diferente.qtd} · ${brl(cf.valor_diferente.diferenca)}</b></button>
-            <button data-tipo="bling_sem_pagamento"><span>No Bling sem pagamento no ML</span><b>${cf.bling_sem_pagamento.qtd} · ${brl(cf.bling_sem_pagamento.valor)}</b></button>
+            <button data-tipo="devolvido_ativo_no_bling"><span>Devolvidos no ML, ativos no Bling${selo(cf.devolvido_ativo_no_bling)}</span><b>${cf.devolvido_ativo_no_bling.qtd} · ${brl(cf.devolvido_ativo_no_bling.valor)}</b></button>
+            <button data-tipo="valor_diferente"><span>Valor diferente entre ML e Bling${selo(cf.valor_diferente)}</span><b>${cf.valor_diferente.qtd} · ${brl(cf.valor_diferente.diferenca)}</b></button>
+            <button data-tipo="bling_sem_pagamento"><span>No Bling sem pagamento no ML${selo(cf.bling_sem_pagamento)}</span><b>${cf.bling_sem_pagamento.qtd} · ${brl(cf.bling_sem_pagamento.valor)}</b></button>
             <button data-tipo="casados_por_valor"><span>Carrinhos casados por valor e data <small style="color:var(--texto-2)">(conferir)</small></span><b>${cf.casados_por_valor.qtd} · ${brl(cf.casados_por_valor.valor)}</b></button>
           </div>
           <p style="margin:12px 0 0;display:flex;gap:8px;flex-wrap:wrap">
@@ -183,7 +185,7 @@
       </div>
       <ul class="fx-notas">${f.notas.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>`;
 
-    corpo.querySelectorAll('[data-tipo]').forEach((b) => (b.onclick = () => verLista(b.dataset.tipo, b.querySelector('span').textContent)));
+    corpo.querySelectorAll('[data-tipo]').forEach((b) => (b.onclick = () => verLista(b.dataset.tipo, b.querySelector('span').firstChild.textContent)));
     corpo.querySelectorAll('[data-dia]').forEach((b) => (b.onclick = () => { vis.tipo = 'dia'; vis.data = b.dataset.dia; guardar(); carregar(); window.scrollTo({ top: 0, behavior: 'smooth' }); }));
     corpo.querySelector('#fx-arq').onchange = (e) => e.target.files[0] && enviarShopee(e.target.files[0]);
   }
@@ -230,10 +232,13 @@
     const cols = { pagos_sem_pedido_bling: [['pedido', 'Pedido ML'], ['aprovado', 'Aprovado'], ['valor', 'Valor'], ['descricao', 'Produto']], cancelado_no_bling: [['pedido', 'Pedido ML'], ['bling', 'Pedido Bling'], ['valor', 'Valor']],
       devolvido_ativo_no_bling: [['pedido', 'Pedido ML'], ['bling', 'Pedido Bling'], ['data', 'Data no Bling'], ['valor', 'Valor'], ['devolvido', 'Devolvido']],
       valor_diferente: [['pedido', 'Pedido ML'], ['bling', 'Pedido Bling'], ['valor_ml', 'ML'], ['valor_bling', 'Bling'], ['diferenca', 'Diferença']], bling_sem_pagamento: [['bling', 'Pedido Bling'], ['pedido', 'Nº no ML'], ['data', 'Data'], ['valor', 'Valor']], casados_por_valor: [['bling', 'Pedido Bling'], ['pacote', 'Nº do pacote'], ['pedidos_ml', 'Pedidos ML'], ['data', 'Data'], ['valor', 'Valor'], ['como', 'Como']] }[tipo];
-    const fmt = (k, v) => (/valor|diferenca|devolvido/.test(k) ? brl(v) : k === 'aprovado' ? new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : esc(v ?? ''));
+    const NOME_MOTIVO = { devolucao: ['chip-a', 'Devolução'], cancelado: ['chip-p', 'Cancelado no ML'], pendente: ['chip-p', 'Pagamento pendente'], mediacao: ['chip-a', 'Em mediação'] };
+    if (['pagos_sem_pedido_bling', 'devolvido_ativo_no_bling', 'valor_diferente', 'bling_sem_pagamento'].includes(tipo)) cols.push(['motivo', 'Motivo']);
+    const fmt = (k, v, x) => k === 'motivo' ? (v ? `<span class="chip ${NOME_MOTIVO[v]?.[0] || 'chip-p'}" title="${esc(x.motivo_txt || '')}">${NOME_MOTIVO[v]?.[1] || esc(v)}</span><br><small style="color:var(--texto-2)">${esc(x.motivo_txt || '')}</small>` : '<span class="chip chip-b">Investigar</span>') : (/valor|diferenca|devolvido/.test(k) ? brl(v) : k === 'aprovado' ? new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : esc(v ?? ''));
     document.getElementById('dlg-titulo').textContent = `${titulo.trim()} — ${ultimo?.rotulo || ''}`;
-    document.getElementById('dlg-corpo').innerHTML = (g.obs ? `<p class="aviso aviso-info">${esc(g.obs)}</p>` : '') + (g.itens.length
-      ? `<table class="tabela fx-tab"><thead><tr>${cols.map(([, n]) => `<th class="${/Valor|ML$|Bling$|Diferença/.test(n) && n !== 'Pedido Bling' && n !== 'Nº no ML' ? 'num' : ''}">${n}</th>`).join('')}</tr></thead><tbody>${g.itens.map((x) => `<tr>${cols.map(([k]) => `<td class="${/valor|diferenca|devolvido/.test(k) ? 'num' : ''}">${fmt(k, x[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+    const resumoMotivo = g.explicados && g.explicados.qtd ? `<p class="aviso aviso-ok">${g.explicados.qtd} de ${g.qtd} pedidos são cancelamento, devolução ou pagamento pendente no Mercado Livre (marcados na lista). ${g.investigar.qtd ? `<b>${g.investigar.qtd} ficam para investigar</b> (${brl(g.investigar.valor)}), no topo da lista.` : 'Nada sobra para investigar.'}</p>` : (g.qtd && cols.some(([k]) => k === 'motivo') ? '<p class="aviso aviso-info">Nenhum destes pedidos tem cancelamento ou devolução registrado no Mercado Pago: todos ficam para investigar.</p>' : '');
+    document.getElementById('dlg-corpo').innerHTML = resumoMotivo + (g.obs ? `<p class="aviso aviso-info">${esc(g.obs)}</p>` : '') + (g.itens.length
+      ? `<table class="tabela fx-tab"><thead><tr>${cols.map(([, n]) => `<th class="${/Valor|ML$|Bling$|Diferença/.test(n) && n !== 'Pedido Bling' && n !== 'Nº no ML' ? 'num' : ''}">${n}</th>`).join('')}</tr></thead><tbody>${g.itens.map((x) => `<tr>${cols.map(([k]) => `<td class="${/valor|diferenca|devolvido/.test(k) ? 'num' : ''}">${fmt(k, x[k], x)}</td>`).join('')}</tr>`).join('')}</tbody></table>`
       : '<p>Nada aqui neste período.</p>');
     document.getElementById('dlg').showModal();
   }
