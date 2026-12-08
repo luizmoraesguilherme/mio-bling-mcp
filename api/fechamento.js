@@ -849,6 +849,11 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
     // Consulta de diagnóstico só de leitura: GET /mcp/<segredo>/diag?tipo=mes&mes=AAAA-MM (ou tipo=dia|semana&data=...)
     if (req.method === 'GET' && naRota.endsWith('/diag')) {
       const q = url.searchParams;
+      if (q.get('nfe') === '1') {
+        try { const r = await bling('GET', '/nfe', { query: { pagina: 1, limite: 1, tipo: 1 } }); send(res, 200, { nfe: 'ok', exemplo: Object.keys(r?.data?.[0] || {}) }); }
+        catch (e) { send(res, 200, { nfe: 'erro', erro: e.message.slice(0, 300) }); }
+        return true;
+      }
       const f = fechamento(periodo({ tipo: q.get('tipo') || 'mes', data: q.get('data') || undefined, mes: q.get('mes') || undefined, ini: q.get('ini') || undefined, fim: q.get('fim') || undefined }), { detalhes: true });
       const c = f.conferencia_ml;
       send(res, 200, {
