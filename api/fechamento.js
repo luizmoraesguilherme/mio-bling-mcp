@@ -399,15 +399,16 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
 
   // Série dia a dia do período (para semana, mês e intervalo).
   function porDia(P) {
-    const mp = db.prepare(`SELECT ${DIA_MP} dia, canal, COUNT(*) qtd, SUM(valor) bruto, SUM(tarifa_venda+envio+taxa_mp+outras) taxas, SUM(liquido) liquido
+    const mp = db.prepare(`SELECT ${DIA_MP} dia, canal, COUNT(*) qtd, SUM(valor) bruto, SUM(reembolsado) devolucoes, SUM(tarifa_venda+envio+taxa_mp+outras) taxas, SUM(liquido) liquido
       FROM fx_mp WHERE status IN ${PAGOS} AND canal IN ('ml','loja') AND ${DIA_MP} BETWEEN ? AND ? GROUP BY dia, canal`).all(P.ini, P.fim);
     const sh = db.prepare(`SELECT substr(data,1,10) dia, COUNT(*) qtd, SUM(bruto) bruto, SUM(comissao+servico+transacao+outras) taxas, SUM(liquido) liquido FROM fx_shopee WHERE substr(data,1,10) BETWEEN ? AND ? GROUP BY dia`).all(P.ini, P.fim);
     const lojas = canalDaLoja();
     const bl = db.prepare(`SELECT data dia, loja, SUM(CASE WHEN situacao_valor<>2 THEN 1 ELSE 0 END) qtd, SUM(CASE WHEN situacao_valor<>2 THEN total_produtos ELSE 0 END) total FROM fx_bling WHERE data BETWEEN ? AND ? GROUP BY data, loja`).all(P.ini, P.fim);
     const dias = new Map();
     const zb = () => ({ qtd: 0, total: 0 });
-    for (let d = P.ini; d <= P.fim; d = somarDias(d, 1)) dias.set(d, { dia: d, semana: DIA_SEMANA[diaDaSemana(d)], ml: { qtd: 0, bruto: 0, taxas: 0, liquido: 0 }, shopee: { qtd: 0, bruto: 0, taxas: 0, liquido: 0 }, loja: { qtd: 0, bruto: 0, taxas: 0, liquido: 0 }, bling: { qtd: 0, total: 0, ml: zb(), shopee: zb(), loja: zb() } });
-    const somar = (alvo, x) => { alvo.qtd += x.qtd || 0; alvo.bruto = r2(alvo.bruto + (x.bruto || 0)); alvo.taxas = r2(alvo.taxas + (x.taxas || 0)); alvo.liquido = r2(alvo.liquido + (x.liquido || 0)); };
+    const zc = () => ({ qtd: 0, bruto: 0, devolucoes: 0, taxas: 0, liquido: 0 });
+    for (let d = P.ini; d <= P.fim; d = somarDias(d, 1)) dias.set(d, { dia: d, semana: DIA_SEMANA[diaDaSemana(d)], ml: zc(), shopee: zc(), loja: zc(), bling: { qtd: 0, total: 0, ml: zb(), shopee: zb(), loja: zb() } });
+    const somar = (alvo, x) => { alvo.qtd += x.qtd || 0; alvo.bruto = r2(alvo.bruto + (x.bruto || 0)); alvo.devolucoes = r2(alvo.devolucoes + (x.devolucoes || 0)); alvo.taxas = r2(alvo.taxas + (x.taxas || 0)); alvo.liquido = r2(alvo.liquido + (x.liquido || 0)); };
     for (const x of mp) if (dias.has(x.dia)) somar(dias.get(x.dia)[x.canal], x);
     for (const x of sh) if (dias.has(x.dia)) somar(dias.get(x.dia).shopee, x);
     for (const x of bl) {
@@ -416,9 +417,14 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
       d.bling.qtd += x.qtd || 0; d.bling.total = r2(d.bling.total + (x.total || 0));
       d.bling[c].qtd += x.qtd || 0; d.bling[c].total = r2(d.bling[c].total + (x.total || 0));
     }
+    // Comparação com o Bling: o Bling cancela o pedido devolvido, então compara com o vendido menos devoluções.
+    // A Shopee só entra na comparação quando o relatório do período foi importado.
+    const comShopee = somaShopee(P).qtd > 0;
     return [...dias.values()].map((d) => {
       const vendas = { qtd: d.ml.qtd + d.shopee.qtd + d.loja.qtd, bruto: r2(d.ml.bruto + d.shopee.bruto + d.loja.bruto), taxas: r2(d.ml.taxas + d.shopee.taxas + d.loja.taxas), liquido: r2(d.ml.liquido + d.shopee.liquido + d.loja.liquido) };
-      return { ...d, total: vendas, dif_bling: r2(d.bling.total - vendas.bruto) };
+      const vendido = r2(d.ml.bruto - d.ml.devolucoes + d.loja.bruto - d.loja.devolucoes + (comShopee ? d.shopee.bruto : 0));
+      const blingComparado = r2(d.bling.ml.total + d.bling.loja.total + (comShopee ? d.bling.shopee.total : 0));
+      return { ...d, total: vendas, vendido_sem_devolucoes: vendido, bling_comparado: blingComparado, shopee_na_comparacao: comShopee, dif_bling: r2(blingComparado - vendido) };
     });
   }
 
@@ -441,12 +447,12 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
     const sync = syncDoPeriodo(P);
     const conferencia = conferirMl(P, detalhes ? 1000 : 50);
     const canais = [
-      { canal: 'ml', nome: NOMES.ml, fonte: 'Mercado Pago', ...ml, bling: bl.ml, dif_bling: r2(bl.ml.total_produtos - (ml.bruto - 0)),
+      { canal: 'ml', nome: NOMES.ml, fonte: 'Mercado Pago', ...ml, bling: bl.ml, dif_bling: r2(bl.ml.total_produtos - (ml.bruto - ml.devolucoes)),
         sub: [{ canal: 'ml_full', nome: NOMES.ml_full, ...mlFull }, { canal: 'ml_normal', nome: NOMES.ml_normal, ...somaMp(`canal='ml' AND ${W} AND (envio_tipo IS NULL OR envio_tipo<>'full')`, A) }] },
       { canal: 'shopee', nome: NOMES.shopee, fonte: shopee.qtd ? 'Relatório importado' : 'Falta importar o relatório', qtd: shopee.qtd, bruto: shopee.bruto,
         taxas: shopee.taxas, pct_taxas: shopee.pct_taxas, liquido: shopee.liquido, detalhe_taxas: { comissao: shopee.comissao, servico: shopee.servico, transacao: shopee.transacao, outras: shopee.outras },
         importado_em: shopee.importado_em, arquivos: shopee.arquivos, bling: bl.shopee, dif_bling: shopee.qtd ? r2(bl.shopee.total_produtos - shopee.bruto) : null },
-      { canal: 'loja', nome: NOMES.loja, fonte: 'Mercado Pago', ...loja, bling: bl.loja, dif_bling: r2(bl.loja.total_produtos - loja.bruto) },
+      { canal: 'loja', nome: NOMES.loja, fonte: 'Mercado Pago', ...loja, bling: bl.loja, dif_bling: r2(bl.loja.total_produtos - (loja.bruto - loja.devolucoes)) },
     ];
     if (outros.qtd) canais.push({ canal: 'outros', nome: NOMES.outros, fonte: 'Mercado Pago', ...outros });
     const tot = canais.reduce((t, c) => ({ qtd: t.qtd + (c.qtd || 0), bruto: t.bruto + (c.bruto || 0), taxas: t.taxas + (c.taxas || 0), liquido: t.liquido + (c.liquido || 0) }), { qtd: 0, bruto: 0, taxas: 0, liquido: 0 });
@@ -465,6 +471,7 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
         'Bruto = valor dos produtos. Frete pago pelo comprador e juros de parcelamento aparecem à parte e entram no líquido.',
         'Líquido = bruto + frete do comprador + juros − devoluções − taxas. "A liberar" é o que ainda não caiu para saque.',
         'Shopee: pela data do relatório importado. Bling: pedidos de venda pela data do pedido, sem os cancelados, pelo valor dos produtos.',
+        'Diferença com o Bling = valor no Bling − (vendido − devoluções). Devoluções saem da conta porque o Bling cancela o pedido devolvido. Sem o relatório da Shopee, os pedidos Shopee do Bling ficam fora da comparação.',
         'Não inclui cobranças fora da venda (armazenagem do Full, publicidade, fatura mensal do ML).',
         ...(P.tipo !== 'mes' ? ['Na visão diária e semanal, uma venda aprovada perto da meia-noite pode cair no Bling no dia seguinte. A conferência casa pedidos com até 2 dias de diferença.'] : []),
       ],
@@ -720,7 +727,7 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
   // -------------------------------------------------------------------------
   const brl = (v) => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   function textoFechamento(f) {
-    const l = [`# Fechamento: ${f.rotulo} (${f.periodo.ini} a ${f.periodo.fim})`, '', '| Canal | Vendas | Bruto | Taxas | % | Líquido | Bling (produtos) | Bling − bruto |', '|---|---:|---:|---:|---:|---:|---:|---:|'];
+    const l = [`# Fechamento: ${f.rotulo} (${f.periodo.ini} a ${f.periodo.fim})`, '', '| Canal | Vendas | Bruto | Taxas | % | Líquido | Bling (produtos) | Diferença com o Bling |', '|---|---:|---:|---:|---:|---:|---:|---:|'];
     for (const c of f.canais) l.push(`| ${c.nome} | ${c.qtd || 0} | ${brl(c.bruto)} | ${brl(c.taxas)} | ${String(c.pct_taxas || 0).replace(".", ",")}% | ${brl(c.liquido)} | ${c.bling ? brl(c.bling.total_produtos) : '—'} | ${c.dif_bling === null || c.dif_bling === undefined ? '—' : brl(c.dif_bling)} |`);
     l.push(`| **Total** | ${f.total.qtd} | ${brl(f.total.bruto)} | ${brl(f.total.taxas)} | ${String(f.total.pct_taxas).replace(".", ",")}% | ${brl(f.total.liquido)} | | |`);
     const ml = f.canais[0];
@@ -796,7 +803,7 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
         periodo: f.periodo, sincronizacao: f.sincronizacao, total: f.total,
         canais: f.canais.map((x) => ({ canal: x.canal, qtd: x.qtd, bruto: x.bruto, devolucoes: x.devolucoes, qtd_devolvidos: x.qtd_devolvidos, bling: x.bling && { qtd: x.bling.qtd, total_produtos: x.bling.total_produtos, cancelados: x.bling.cancelados }, dif_bling: x.dif_bling })),
         conferencia: Object.fromEntries(Object.entries(c).map(([k, v]) => [k, { qtd: v.qtd, valor: v.valor ?? v.diferenca, amostra: v.itens.slice(0, 8) }])),
-        por_dia: (f.por_dia || []).map((d) => ({ dia: d.dia, ml: [d.ml.qtd, d.ml.bruto], bl_ml: [d.bling.ml.qtd, d.bling.ml.total], sh: [d.shopee.qtd, d.shopee.bruto], bl_sh: [d.bling.shopee.qtd, d.bling.shopee.total], lj: [d.loja.qtd, d.loja.bruto], bl_lj: [d.bling.loja.qtd, d.bling.loja.total] })),
+        por_dia: (f.por_dia || []).map((d) => ({ dia: d.dia, dif: d.dif_bling, ml_dev: d.ml.devolucoes, ml: [d.ml.qtd, d.ml.bruto], bl_ml: [d.bling.ml.qtd, d.bling.ml.total], sh: [d.shopee.qtd, d.shopee.bruto], bl_sh: [d.bling.shopee.qtd, d.bling.shopee.total], lj: [d.loja.qtd, d.loja.bruto], bl_lj: [d.bling.loja.qtd, d.bling.loja.total] })),
         lojas: db.prepare('SELECT * FROM fx_lojas').all(),
         reembolsos_ml: db.prepare(`SELECT status, COUNT(*) n, SUM(valor) v, SUM(reembolsado) r FROM fx_mp WHERE canal='ml' AND ${DIA_MP} BETWEEN ? AND ? GROUP BY status`).all(f.periodo.ini, f.periodo.fim),
       });

@@ -107,7 +107,7 @@
     const nomeAnt = { dia: 'o dia anterior', semana: 'a semana anterior', mes: P.em_andamento ? 'o mesmo trecho do mês anterior' : 'o mês anterior' }[P.tipo] || 'o período anterior';
     const lib = f.liberado_no_periodo;
     const erros = Object.values(s).filter((x) => x.erro).map((x) => `${x.fonte === 'mp' ? 'Mercado Pago' : 'Bling'}: ${x.erro}`);
-    const dif = (v) => (v === null || v === undefined ? '<span style="color:var(--texto-2)">—</span>' : `<span class="fx-dif ${Math.abs(v) < 0.01 ? 'zero' : v < 0 ? 'neg' : 'pos'}">${Math.abs(v) < 0.01 ? 'bate' : brl(v)}</span>`);
+    const dif = (v) => difTxt(v);
     const linha = (c, sub) => `<tr class="${sub ? 'sub' : ''}">
         <td>${esc(c.nome)}${!sub && c.fonte ? `<br><small style="color:var(--texto-2)">${esc(c.fonte)}</small>` : ''}</td>
         <td class="num">${(c.qtd || 0).toLocaleString('pt-BR')}</td>
@@ -135,7 +135,7 @@
       <p class="fx-comp">Comparando com ${nomeAnt} (${diaCurto(a.ini)}${a.ini !== a.fim ? ` a ${diaCurto(a.fim)}` : ''}): bruto ${brl(a.bruto)}, líquido ${brl(a.liquido)}, ${a.qtd.toLocaleString('pt-BR')} ${a.qtd === 1 ? 'venda' : 'vendas'}.</p>
 
       <div class="tab-wrap" style="max-height:none"><table class="tabela fx-tab">
-        <thead><tr><th>Canal</th><th class="num">Vendas</th><th class="num">Bruto</th><th class="num">Taxas</th><th class="num">Líquido</th><th class="num">Bling (pedidos · produtos)</th><th class="num">Bling − bruto</th></tr></thead>
+        <thead><tr><th>Canal</th><th class="num">Vendas</th><th class="num">Bruto</th><th class="num">Taxas</th><th class="num">Líquido</th><th class="num">Bling (pedidos · produtos)</th><th class="num">Diferença com o Bling</th></tr></thead>
         <tbody>
           ${linha(ml)}${ml.sub.map((x) => linha(x, true)).join('')}
           ${sh.qtd ? linha(sh) : `<tr><td>Shopee<br><small style="color:var(--alerta)">${P.tipo === 'mes' ? 'Falta importar o relatório do mês' : 'Sem pedidos do relatório nestes dias'}</small></td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">${sh.bling.qtd.toLocaleString('pt-BR')} · ${brl(sh.bling.total_produtos)}</td><td class="num">${dif(null)}</td></tr>`}
@@ -187,27 +187,38 @@
     corpo.querySelector('#fx-arq').onchange = (e) => e.target.files[0] && enviarShopee(e.target.files[0]);
   }
 
+  // Diferença com o Bling, em palavras: positivo = o Bling tem mais; negativo = falta lançar no Bling.
+  function difTxt(v, temAlgo = true) {
+    const { brl } = ctx;
+    if (v === null || v === undefined || !temAlgo) return '<span style="color:var(--texto-2)">—</span>';
+    if (Math.abs(v) < 0.01) return '<span class="fx-dif zero">bate</span>';
+    return v > 0 ? `<span class="fx-dif pos" title="O Bling tem ${brl(v)} a mais do que foi vendido">sobra ${brl(v)}</span>` : `<span class="fx-dif neg" title="Foi vendido ${brl(-v)} a mais do que está no Bling">falta ${brl(-v)}</span>`;
+  }
+
   function diaADia(dias) {
     const { esc, brl } = ctx;
     const hoje = hojeSp();
     const lista = dias.filter((d) => d.dia <= hoje);
-    const dif = (v, temVenda) => (!temVenda ? '<span style="color:var(--texto-2)">—</span>' : `<span class="fx-dif ${Math.abs(v) < 0.01 ? 'zero' : v < 0 ? 'neg' : 'pos'}">${Math.abs(v) < 0.01 ? 'bate' : brl(v)}</span>`);
+    const dif = (v, temVenda) => difTxt(v, temVenda);
+    const semShopee = dias.length && !dias[0].shopee_na_comparacao && dias.some((d) => d.bling.shopee.qtd);
     const celula = (c) => (c.qtd ? `${brl(c.bruto)}<br><small style="color:var(--texto-2)">${c.qtd}</small>` : '<span style="color:var(--texto-2)">—</span>');
     const max = Math.max(1, ...lista.map((d) => d.total.bruto));
     return `
       <div class="painel-box" style="margin-top:16px">
         <h2>Dia a dia</h2>
         <div class="tab-wrap" style="max-height:60vh"><table class="tabela fx-tab fx-dias">
-          <thead><tr><th>Dia</th><th class="num">Mercado Livre</th><th class="num">Shopee</th><th class="num">Loja própria</th><th class="num">Bruto</th><th class="num">Taxas</th><th class="num">Líquido</th><th class="num">Bling (produtos)</th><th class="num">Bling − bruto</th></tr></thead>
+          <thead><tr><th>Dia</th><th class="num">Mercado Livre</th><th class="num">Shopee</th><th class="num">Loja própria</th><th class="num">Bruto</th><th class="num">Taxas</th><th class="num">Líquido</th><th class="num">Bling (produtos)</th><th class="num">Diferença com o Bling</th></tr></thead>
           <tbody>${lista.map((d) => `<tr class="${d.semana === 'domingo' || d.semana === 'sábado' ? 'fds' : ''}">
             <td><button type="button" class="fx-link" data-dia="${d.dia}">${diaCurto(d.dia)}</button> <small style="color:var(--texto-2)">${esc(d.semana.slice(0, 3))}</small></td>
             <td class="num">${celula(d.ml)}</td><td class="num">${celula(d.shopee)}</td><td class="num">${celula(d.loja)}</td>
             <td class="num"><b>${brl(d.total.bruto)}</b><span class="fx-mini" style="width:${(d.total.bruto / max) * 100}%"></span></td>
             <td class="num">${brl(d.total.taxas)}</td><td class="num">${brl(d.total.liquido)}</td>
-            <td class="num">${d.bling.qtd ? `${brl(d.bling.total)}<br><small style="color:var(--texto-2)">${d.bling.qtd}</small>` : '<span style="color:var(--texto-2)">—</span>'}</td>
-            <td class="num">${dif(d.dif_bling, d.total.qtd || d.bling.qtd)}</td></tr>`).join('')}</tbody>
+            <td class="num">${d.bling_comparado || d.bling.qtd ? `${brl(d.bling_comparado)}<br><small style="color:var(--texto-2)">${d.bling.ml.qtd + d.bling.loja.qtd + (d.shopee_na_comparacao ? d.bling.shopee.qtd : 0)}</small>` : '<span style="color:var(--texto-2)">—</span>'}</td>
+            <td class="num">${dif(d.dif_bling, d.total.qtd || d.bling.qtd)}${d.ml.devolucoes ? `<br><small style="color:var(--texto-2)">devoluções ${brl(d.ml.devolucoes)} fora</small>` : ''}</td></tr>`).join('')}</tbody>
         </table></div>
-        <p style="font-size:12.5px;color:var(--texto-2);margin:8px 0 0">Clique no dia para abrir o fechamento dele. Diferença pequena entre dias vizinhos costuma ser venda aprovada perto da meia-noite, que entra no Bling no dia seguinte.</p>
+        <p style="font-size:12.5px;color:var(--texto-2);margin:8px 0 0"><b>Diferença com o Bling:</b> “sobra” = o Bling tem mais do que foi vendido; “falta” = vendeu mais do que está no Bling. Devoluções ficam fora da conta, porque o Bling cancela o pedido devolvido.
+          ${semShopee ? ' <b>A Shopee está fora da comparação</b> até o relatório deste período ser importado.' : ''}
+          Diferença que aparece num dia e some no seguinte costuma ser venda perto da meia-noite. Para ver os pedidos, use a conferência abaixo. Clique no dia para abrir o fechamento dele.</p>
       </div>`;
   }
 
