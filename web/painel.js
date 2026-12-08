@@ -22,18 +22,18 @@
 
   $('#form-login').addEventListener('submit', async (e) => {
     e.preventDefault();
-    try { await api('/api/admin/login', { method: 'POST', body: { senha: $('#senha').value } }); $('#tela-login').hidden = true; iniciar(); }
+    try { await api('/api/admin/login', { method: 'POST', body: { email: $('#email').value, senha: $('#senha').value } }); $('#senha').value = ''; $('#login-erro').hidden = true; $('#tela-login').hidden = true; iniciar(); }
     catch (err) { $('#login-erro').textContent = err.message; $('#login-erro').hidden = false; }
   });
   $('#sair').addEventListener('click', async () => { await api('/api/admin/logout', { method: 'POST' }).catch(() => {}); location.reload(); });
 
-  let status = null, abaAtual = 'geral';
+  let status = null, abaAtual = 'geral', eu = null;
   $('#abas').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) abrir(b.dataset.aba); });
   function abrir(aba) {
     abaAtual = aba;
     document.querySelectorAll('#abas button').forEach((b) => b.classList.toggle('ativo', b.dataset.aba === aba));
     document.querySelectorAll('[data-painel]').forEach((s) => { s.hidden = s.dataset.painel !== aba; });
-    ({ geral: renderGeral, produtos: renderProdutos, pedidos: renderPedidos, cupons: renderCupons, fechamento: () => window.MioFechamento && window.MioFechamento.render($('[data-painel=fechamento]'), { api, toast, esc, brl }) })[aba]();
+    ({ geral: renderGeral, produtos: renderProdutos, pedidos: renderPedidos, cupons: renderCupons, usuarios: renderUsuarios, fechamento: () => window.MioFechamento && window.MioFechamento.render($('[data-painel=fechamento]'), { api, toast, esc, brl }) })[aba]();
   }
 
   // ---------------- Visão geral ----------------
@@ -51,15 +51,15 @@
         <div class="kpi"><div class="v">${s.produtos.ativos || 0}</div><div class="l">produtos ativos no Bling</div></div>
         <div class="kpi"><div class="v">${ped.aguardando_pagamento?.n || 0}</div><div class="l">pedidos aguardando pagamento</div></div>
         <div class="kpi"><div class="v">${ped.pago?.n || 0}</div><div class="l">pedidos pagos para separar</div></div>
-        <div class="kpi"><div class="v">${brl(pagos)}</div><div class="l">vendido (pagos)</div></div>
+        ${eu.permissoes.includes('fechamento') || eu.papel === 'admin' ? `<div class="kpi"><div class="v">${brl(pagos)}</div><div class="l">vendido na loja própria (pagos)</div></div>` : ''}
       </div>
       <div class="painel-box">
         <h2>Integrações</h2>
         <div class="config-lista">
           <div class="l"><div><b>Bling</b> ${ok(s.bling.conectado)}<br><small style="color:var(--texto-2)">${s.bling.conectado ? `${esc(s.bling.empresa?.nome || '')} · ${esc(s.bling.empresa?.cnpj || '')}` : s.bling.configurado ? 'Credenciais configuradas. Falta autorizar.' : 'Faltam BLING_CLIENT_ID e BLING_CLIENT_SECRET no servidor.'}</small><br><small>URL de retorno do app no Bling: <code>${esc(s.bling.callback)}</code></small></div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap">${s.bling.configurado ? `<a class="btn btn-pequeno ${s.bling.conectado ? '' : 'btn-primario'}" href="/api/admin/bling/conectar">${s.bling.conectado ? 'Reconectar' : 'Conectar Bling'}</a>` : ''}</div></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">${s.bling.configurado && eu.papel === 'admin' ? `<a class="btn btn-pequeno ${s.bling.conectado ? '' : 'btn-primario'}" href="/api/admin/bling/conectar">${s.bling.conectado ? 'Reconectar' : 'Conectar Bling'}</a>` : ''}</div></div>
           <div class="l"><div><b>Sincronização do catálogo</b><br><small style="color:var(--texto-2)" id="sync-txt"></small></div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-pequeno" id="sync-rapido" ${s.bling.conectado ? '' : 'disabled'}>Atualizar preço e estoque</button><button class="btn btn-pequeno" id="sync-completo" ${s.bling.conectado ? '' : 'disabled'}>Reler tudo (fotos e descrições)</button></div></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap" ${eu.permissoes.includes('produtos') ? '' : 'hidden'}><button class="btn btn-pequeno" id="sync-rapido" ${s.bling.conectado ? '' : 'disabled'}>Atualizar preço e estoque</button><button class="btn btn-pequeno" id="sync-completo" ${s.bling.conectado ? '' : 'disabled'}>Reler tudo (fotos e descrições)</button></div></div>
           <div class="l"><div><b>Mercado Pago</b> ${ok(s.mp.configurado)}<br><small style="color:var(--texto-2)">${s.mp.configurado ? (s.mp.webhook ? `Notificações: <code>${esc(s.mp.webhook)}</code>` : 'Sem HTTPS: o status do pagamento é conferido quando o cliente volta ao site ou pelo botão “Conferir pagamento” no pedido.') : 'Sem MP_ACCESS_TOKEN: pedidos ficam registrados e o pagamento é combinado pelo WhatsApp.'}</small></div></div>
           <div class="l"><div><b>Pedido no Bling</b><br><small style="color:var(--texto-2)">${s.bling.pedidoAuto ? 'Automático: pedido pago vira pedido de venda no Bling.' : 'Manual: em cada pedido pago, clique em “Enviar ao Bling”.'}</small></div></div>
           <div class="l"><div><b>Frete</b><br><small style="color:var(--texto-2)">Retirada grátis · Entrega em São José dos Campos ${brl(s.frete.local)} · Correios/transportadoras ${s.frete.melhorEnvio ? 'via Melhor Envio' : '<b>desligado</b> (falta MELHOR_ENVIO_TOKEN)'}</small></div></div>
@@ -321,8 +321,132 @@
     $('#dlg').showModal();
   }
 
+
+  // ---------------- Usuários ----------------
+  let usuarios = [];
+  const gerarSenha = () => { const a = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789'; const r = crypto.getRandomValues(new Uint32Array(12)); return Array.from(r, (n) => a[n % a.length]).join(''); };
+  function formUsuario(u = {}) {
+    const areas = eu.areas, nomes = eu.nomes_areas, perms = u.permissoes || ['pedidos'];
+    return `
+      <div class="campos">
+        <div class="campo m3"><label for="us-nome">Nome</label><input id="us-nome" value="${esc(u.nome || '')}" maxlength="80" autocomplete="off"></div>
+        <div class="campo m3"><label for="us-email">E-mail (é o login)</label><input id="us-email" type="email" value="${esc(u.email || '')}" autocomplete="off"></div>
+        <div class="campo m3"><label for="us-senha">${u.id ? 'Nova senha (deixe em branco para manter)' : 'Senha inicial (mínimo 8 caracteres)'}</label>
+          <div class="us-senha"><input id="us-senha" type="text" autocomplete="new-password" spellcheck="false" placeholder="${u.id ? 'manter a atual' : ''}"><button type="button" class="btn btn-pequeno" id="us-gerar">Gerar</button></div></div>
+        <div class="campo m3"><label for="us-papel">Perfil</label><select id="us-papel">
+          <option value="equipe" ${u.papel !== 'admin' ? 'selected' : ''}>Equipe: só as áreas marcadas</option>
+          <option value="admin" ${u.papel === 'admin' ? 'selected' : ''}>Administrador: tudo, inclusive usuários</option></select></div>
+        <div class="campo" id="us-areas-c"><label>Áreas que pode acessar</label><div class="us-areas">${areas.map((a) => `<label><input type="checkbox" value="${a}" ${perms.includes(a) ? 'checked' : ''}> ${esc(nomes[a])}</label>`).join('')}</div></div>
+      </div>`;
+  }
+  function ligarUsuario(raiz) {
+    const papel = $('#us-papel', raiz), c = $('#us-areas-c', raiz);
+    const ajustar = () => { c.hidden = papel.value === 'admin'; };
+    papel.onchange = ajustar; ajustar();
+    $('#us-gerar', raiz).onclick = () => { $('#us-senha', raiz).value = gerarSenha(); };
+  }
+  const lerFormUsuario = (raiz) => ({
+    nome: $('#us-nome', raiz).value, email: $('#us-email', raiz).value, senha: $('#us-senha', raiz).value,
+    papel: $('#us-papel', raiz).value, permissoes: [...raiz.querySelectorAll('#us-areas-c input:checked')].map((x) => x.value),
+  });
+  async function renderUsuarios() {
+    const el = $('[data-painel=usuarios]');
+    el.innerHTML = `
+      <div class="painel-box" style="margin-top:16px">
+        <h2>Novo usuário</h2>
+        <form id="us-novo" autocomplete="off">${formUsuario()}
+          <div id="us-erro" class="aviso aviso-erro" hidden style="margin-top:12px"></div>
+          <button class="btn btn-primario" style="margin-top:14px">Criar usuário</button></form>
+        <p style="font-size:13px;color:var(--texto-2);margin:12px 0 0">Passe o e-mail e a senha inicial para a pessoa por um canal privado. Ela pode trocar a senha depois, clicando no próprio nome no topo do painel.</p>
+      </div>
+      <div class="tab-wrap"><table class="tabela"><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil e acesso</th><th>Último acesso</th><th>Ativo</th><th></th></tr></thead><tbody id="us-corpo"></tbody></table></div>
+      ${eu.id === 0 ? '<p class="aviso aviso-info" style="margin-top:12px">Você entrou com o acesso principal (senha do servidor). Crie um usuário administrador para você e passe a entrar com ele. O acesso principal fica para emergências.</p>' : ''}`;
+    const f = $('#us-novo'); ligarUsuario(f);
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault(); $('#us-erro').hidden = true;
+      const dados = lerFormUsuario(f);
+      try { const u = await api('/api/admin/usuarios', { method: 'POST', body: dados }); toast(`Usuário ${u.nome} criado`); mostrarCredencial(u, dados.senha); renderUsuarios(); }
+      catch (err) { $('#us-erro').textContent = err.message; $('#us-erro').hidden = false; }
+    });
+    $('#us-corpo').addEventListener('change', async (e) => {
+      if (!e.target.matches('[data-ativo]')) return;
+      try { await api(`/api/admin/usuarios/${e.target.dataset.ativo}`, { method: 'PATCH', body: { ativo: e.target.checked } }); toast(e.target.checked ? 'Usuário ativado' : 'Usuário desativado'); carregarUsuarios(); }
+      catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
+    });
+    $('#us-corpo').addEventListener('click', async (e) => {
+      const b = e.target.closest('button[data-acao]'); if (!b) return;
+      const u = usuarios.find((x) => x.id === Number(b.dataset.id)); if (!u) return;
+      if (b.dataset.acao === 'editar') editarUsuario(u);
+      if (b.dataset.acao === 'excluir') {
+        if (!confirm(`Excluir o usuário ${u.nome}? Isso não pode ser desfeito. Para só bloquear o acesso, desligue "Ativo".`)) return;
+        try { await api(`/api/admin/usuarios/${u.id}`, { method: 'DELETE' }); toast('Usuário excluído'); carregarUsuarios(); } catch (err) { toast(err.message, true); }
+      }
+    });
+    carregarUsuarios();
+  }
+  function mostrarCredencial(u, senha) {
+    $('#dlg-titulo').textContent = 'Acesso criado';
+    $('#dlg-corpo').innerHTML = `<p>Envie para <b>${esc(u.nome)}</b> por um canal privado:</p>
+      <pre style="background:var(--gelo);padding:12px;border-radius:8px;white-space:pre-wrap">Painel: ${esc(location.origin)}/painel.html\nE-mail: ${esc(u.email)}\nSenha: ${esc(senha)}</pre>
+      <p style="font-size:13px;color:var(--texto-2)">Esta senha não aparece de novo. Se perder, defina outra em "Editar".</p>
+      <button class="btn btn-pequeno" id="cred-copiar">Copiar</button>`;
+    $('#cred-copiar').onclick = async () => { try { await navigator.clipboard.writeText($('#dlg-corpo pre').textContent); toast('Copiado'); } catch { toast('Selecione o texto e copie', true); } };
+    $('#dlg').showModal();
+  }
+  async function carregarUsuarios() {
+    usuarios = await api('/api/admin/usuarios');
+    const nomes = eu.nomes_areas;
+    $('#us-corpo').innerHTML = usuarios.length ? usuarios.map((u) => `<tr>
+      <td><b>${esc(u.nome)}</b>${u.id === eu.id ? ' <span class="chip chip-ok">você</span>' : ''}</td>
+      <td>${esc(u.email)}</td>
+      <td>${u.papel === 'admin' ? '<span class="chip chip-ok">Administrador</span>' : `<span class="chip chip-p">Equipe</span> ${u.permissoes.length ? u.permissoes.map((a) => esc(nomes[a])).join(', ') : '<span style="color:var(--erro)">nenhuma área</span>'}`}</td>
+      <td>${u.ultimo_acesso ? data(u.ultimo_acesso) : '<span style="color:var(--texto-2)">nunca entrou</span>'}</td>
+      <td><label class="interruptor"><input type="checkbox" data-ativo="${u.id}" ${u.ativo ? 'checked' : ''} ${u.id === eu.id ? 'disabled' : ''} aria-label="Ativo"><span></span></label></td>
+      <td><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-pequeno" data-acao="editar" data-id="${u.id}">Editar</button>${u.id === eu.id ? '' : `<button class="btn btn-pequeno" data-acao="excluir" data-id="${u.id}">Excluir</button>`}</div></td></tr>`).join('')
+      : '<tr><td colspan="6" class="carregando">Nenhum usuário ainda. Crie o primeiro acima.</td></tr>';
+  }
+  function editarUsuario(u) {
+    $('#dlg-titulo').textContent = `Editar ${u.nome}`;
+    $('#dlg-corpo').innerHTML = `${formUsuario(u)}<div id="us-e-erro" class="aviso aviso-erro" hidden style="margin-top:12px"></div>
+      <p style="font-size:13px;color:var(--texto-2)">Mudar a senha ou o acesso encerra as sessões abertas dessa pessoa.</p>
+      <button class="btn btn-primario btn-pequeno" id="us-salvar">Salvar</button>`;
+    const raiz = $('#dlg-corpo'); ligarUsuario(raiz);
+    if (u.id === eu.id) $('#us-papel', raiz).disabled = true;
+    $('#us-salvar').onclick = async () => {
+      const dados = lerFormUsuario(raiz);
+      if (!dados.senha) delete dados.senha;
+      if (u.id === eu.id) delete dados.papel;
+      try { await api(`/api/admin/usuarios/${u.id}`, { method: 'PATCH', body: dados }); toast('Usuário salvo'); $('#dlg').close(); if (dados.senha) mostrarCredencial({ ...u, ...dados }, dados.senha); carregarUsuarios(); }
+      catch (err) { $('#us-e-erro').textContent = err.message; $('#us-e-erro').hidden = false; }
+    };
+    $('#dlg').showModal();
+  }
+  function minhaConta() {
+    $('#dlg-titulo').textContent = eu.nome;
+    if (eu.id === 0) {
+      $('#dlg-corpo').innerHTML = '<p>Você entrou com o acesso principal, que usa a senha do servidor. Para ter login próprio, crie um usuário na aba Usuários.</p>';
+      return $('#dlg').showModal();
+    }
+    $('#dlg-corpo').innerHTML = `<p style="margin-top:0">${esc(eu.email)} · ${eu.papel === 'admin' ? 'Administrador' : `Equipe (${eu.permissoes.map((a) => esc(eu.nomes_areas[a])).join(', ') || 'sem áreas'})`}</p>
+      <form id="ms-form"><div class="campos">
+        <input type="email" autocomplete="username" value="${esc(eu.email)}" hidden>
+        <div class="campo m3"><label for="ms-atual">Senha atual</label><input id="ms-atual" type="password" autocomplete="current-password" required></div>
+        <div class="campo m3"><label for="ms-nova">Nova senha (mínimo 8)</label><input id="ms-nova" type="password" autocomplete="new-password" minlength="8" required></div>
+      </div><div id="ms-erro" class="aviso aviso-erro" hidden style="margin-top:12px"></div>
+      <button class="btn btn-primario btn-pequeno" style="margin-top:12px">Trocar senha</button></form>`;
+    $('#ms-form').onsubmit = async (e) => {
+      e.preventDefault();
+      try { await api('/api/admin/minha-senha', { method: 'POST', body: { atual: $('#ms-atual').value, nova: $('#ms-nova').value } }); toast('Senha trocada'); $('#dlg').close(); }
+      catch (err) { $('#ms-erro').textContent = err.message; $('#ms-erro').hidden = false; }
+    };
+    $('#dlg').showModal();
+  }
+
   async function iniciar() {
-    try { status = await api('/api/admin/status'); } catch { return; }
+    try { eu = await api('/api/admin/me'); status = await api('/api/admin/status'); } catch { return; }
+    // Mostra só as abas que o usuário pode abrir.
+    document.querySelectorAll('#abas button').forEach((b) => { const a = b.dataset.aba; b.hidden = a === 'geral' ? false : a === 'usuarios' ? eu.papel !== 'admin' : !eu.permissoes.includes(a); });
+    $('#eu').textContent = eu.nome; $('#eu').onclick = minhaConta;
     $('#app').hidden = false;
     abrir('geral');
   }

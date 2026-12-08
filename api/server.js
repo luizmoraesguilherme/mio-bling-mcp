@@ -158,6 +158,14 @@ CREATE TABLE IF NOT EXISTS cupons (
   um_por_cpf INTEGER DEFAULT 0, ativo INTEGER DEFAULT 1,
   criado_em TEXT, atualizado_em TEXT
 );
+CREATE TABLE IF NOT EXISTS usuarios (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  nome TEXT NOT NULL, email TEXT UNIQUE NOT NULL, senha TEXT NOT NULL,
+  papel TEXT NOT NULL DEFAULT 'equipe',   -- admin | equipe
+  permissoes TEXT NOT NULL DEFAULT '[]',  -- áreas da equipe: produtos, pedidos, cupons, fechamento
+  ativo INTEGER NOT NULL DEFAULT 1, versao INTEGER NOT NULL DEFAULT 1,
+  criado_em TEXT, criado_por TEXT, ultimo_acesso TEXT
+);
 CREATE TABLE IF NOT EXISTS eventos (
   id INTEGER PRIMARY KEY AUTOINCREMENT, em TEXT, tipo TEXT, dados TEXT
 );
@@ -705,24 +713,79 @@ const safeEqual = (a, b) => {
   return crypto.timingSafeEqual(ha, hb);
 };
 
-// Sessão do painel: cookie assinado com HMAC (sem estado no servidor).
+// ---------------------------------------------------------------------------
+// Usuários do painel e sessão (cookie assinado com HMAC; a versão do usuário invalida sessões antigas)
+// ---------------------------------------------------------------------------
+const AREAS = ['produtos', 'pedidos', 'cupons', 'fechamento'];
+const NOMES_AREAS = { produtos: 'Produtos', pedidos: 'Pedidos', cupons: 'Cupons', fechamento: 'Fechamento' };
+function hashSenha(senha) {
+  const sal = crypto.randomBytes(16);
+  return `scrypt$${sal.toString('base64url')}$${crypto.scryptSync(String(senha), sal, 64).toString('base64url')}`;
+}
+function senhaConfere(senha, guardada) {
+  const [alg, sal, h] = String(guardada || '').split('$');
+  if (alg !== 'scrypt' || !sal || !h) return false;
+  const calc = crypto.scryptSync(String(senha), Buffer.from(sal, 'base64url'), 64), esp = Buffer.from(h, 'base64url');
+  return calc.length === esp.length && crypto.timingSafeEqual(calc, esp);
+}
+// O acesso principal (senha ADMIN_PASSWORD do servidor) continua valendo como emergência: id 0.
+const PRINCIPAL = { id: 0, nome: 'Acesso principal', email: '', papel: 'admin', permissoes: AREAS, versao: 0 };
+function usuarioPublico(u) {
+  const perms = u.papel === 'admin' ? AREAS : (typeof u.permissoes === 'string' ? JSON.parse(u.permissoes || '[]') : u.permissoes || []).filter((a) => AREAS.includes(a));
+  return { id: u.id, nome: u.nome, email: u.email, papel: u.papel, permissoes: perms, ativo: u.ativo === undefined ? 1 : u.ativo, criado_em: u.criado_em, criado_por: u.criado_por, ultimo_acesso: u.ultimo_acesso };
+}
 function assinar(v) { return crypto.createHmac('sha256', CFG.sessionSecret).update(v).digest('base64url'); }
-function criarSessao(res) {
-  const exp = String(Date.now() + 12 * 3600e3);
-  const cookie = `mio_s=${exp}.${assinar(exp)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200${CFG.cookieSecure ? '; Secure' : ''}`;
-  res.setHeader('Set-Cookie', cookie);
+function criarSessao(res, u) {
+  const corpo = `${u.id}.${Date.now() + 12 * 3600e3}.${u.versao}`;
+  res.setHeader('Set-Cookie', `mio_s=${corpo}.${assinar(corpo)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200${CFG.cookieSecure ? '; Secure' : ''}`);
 }
+// Devolve o usuário logado (com permissões) ou null.
 function sessaoValida(req) {
-  if (!CFG.sessionSecret || !CFG.adminPassword) return false;
+  if (!CFG.sessionSecret) return null;
   const m = /(?:^|;\s*)mio_s=([^;]+)/.exec(req.headers.cookie || '');
-  if (!m) return false;
-  const [exp, sig] = m[1].split('.');
-  return sig && safeEqual(sig, assinar(exp)) && Number(exp) > Date.now();
+  if (!m) return null;
+  const partes = m[1].split('.');
+  if (partes.length !== 4) return null;
+  const [id, exp, versao, sig] = partes;
+  if (!safeEqual(sig, assinar(`${id}.${exp}.${versao}`)) || Number(exp) <= Date.now()) return null;
+  if (id === '0') return CFG.adminPassword ? usuarioPublico(PRINCIPAL) : null;
+  const u = db.prepare('SELECT * FROM usuarios WHERE id=? AND ativo=1').get(Number(id));
+  return u && String(u.versao) === versao ? usuarioPublico(u) : null;
 }
+// Área do painel exigida por cada rota. null = qualquer usuário logado; 'admin' = só administradores.
+function areaDaRota(p) {
+  if (/^\/api\/admin\/(produtos|sync)/.test(p)) return 'produtos';
+  if (p.startsWith('/api/admin/pedidos')) return 'pedidos';
+  if (p.startsWith('/api/admin/cupons')) return 'cupons';
+  if (p.startsWith('/api/admin/fechamento')) return 'fechamento';
+  if (p.startsWith('/api/admin/usuarios') || p.startsWith('/api/admin/bling/')) return 'admin';
+  return null;
+}
+function lerUsuario(b, atual = null) {
+  const v = {};
+  if (b.nome !== undefined || !atual) { v.nome = String(b.nome || '').trim().slice(0, 80); if (v.nome.length < 2) throw httpErro(400, 'Informe o nome.'); }
+  if (b.email !== undefined || !atual) {
+    v.email = String(b.email || '').trim().toLowerCase().slice(0, 160);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) throw httpErro(400, 'E-mail inválido.');
+  }
+  if (b.senha !== undefined && b.senha !== '' || !atual) {
+    const senha = String(b.senha || '');
+    if (senha.length < 8) throw httpErro(400, 'A senha precisa ter pelo menos 8 caracteres.');
+    v.senha = hashSenha(senha);
+  }
+  if (b.papel !== undefined || !atual) { v.papel = b.papel === 'admin' ? 'admin' : 'equipe'; }
+  if (b.permissoes !== undefined || !atual) v.permissoes = JSON.stringify((Array.isArray(b.permissoes) ? b.permissoes : []).filter((a) => AREAS.includes(a)));
+  if (b.ativo !== undefined) v.ativo = b.ativo ? 1 : 0;
+  return v;
+}
+const adminsAtivos = (excetoId) => db.prepare("SELECT COUNT(*) n FROM usuarios WHERE papel='admin' AND ativo=1 AND id<>?").get(excetoId ?? -1).n;
+
 // Limite simples por IP.
 const janelas = new Map();
 function limitar(req, chave, max, janelaMs) {
-  const ip = req.headers['x-real-ip'] || req.socket.remoteAddress;
+  // Atrás do Caddy e do nginx, o IP do cliente vem no X-Forwarded-For (o Caddy grava o IP de quem conectou).
+  const xff = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean);
+  const ip = xff[xff.length - 1] || req.headers['x-real-ip'] || req.socket.remoteAddress;
   const k = `${chave}:${ip}`, t = Date.now();
   const lista = (janelas.get(k) || []).filter((x) => t - x < janelaMs);
   if (lista.length >= max) throw httpErro(429, 'Muitas tentativas. Aguarde alguns minutos.');
@@ -931,16 +994,88 @@ async function rotear(req, res, url) {
   if (p === '/api/admin/login' && m === 'POST') {
     limitar(req, 'login', 10, 15 * 60e3);
     const b = await readJson(req);
-    if (!CFG.adminPassword || !CFG.sessionSecret || !safeEqual(b.senha || '', CFG.adminPassword)) throw httpErro(401, 'Senha incorreta.');
-    criarSessao(res);
-    return send(res, 200, { ok: true });
+    if (!CFG.sessionSecret) throw httpErro(503, 'Painel sem SESSION_SECRET configurado.');
+    const email = String(b.email || '').trim().toLowerCase(), senha = String(b.senha || '');
+    if (!email) {
+      // Sem e-mail: acesso principal (senha do servidor), para emergência.
+      if (!CFG.adminPassword || !safeEqual(senha, CFG.adminPassword)) throw httpErro(401, 'E-mail ou senha incorretos.');
+      criarSessao(res, PRINCIPAL);
+      evento('login', { usuario: PRINCIPAL.nome });
+      return send(res, 200, { ok: true, usuario: usuarioPublico(PRINCIPAL) });
+    }
+    limitar(req, `login:${email}`, 6, 15 * 60e3);
+    const u = db.prepare('SELECT * FROM usuarios WHERE email=?').get(email);
+    // Confere a senha mesmo sem usuário, para o tempo de resposta não revelar quais e-mails existem.
+    const ok = senhaConfere(senha, u?.senha || 'scrypt$AAAAAAAAAAAAAAAAAAAAAA$AAAA');
+    if (!u || !ok) throw httpErro(401, 'E-mail ou senha incorretos.');
+    if (!u.ativo) throw httpErro(403, 'Este usuário está desativado. Fale com um administrador.');
+    db.prepare('UPDATE usuarios SET ultimo_acesso=? WHERE id=?').run(agora(), u.id);
+    criarSessao(res, u);
+    evento('login', { usuario: u.nome });
+    return send(res, 200, { ok: true, usuario: usuarioPublico(u) });
   }
   if (p === '/api/admin/logout' && m === 'POST') {
     res.setHeader('Set-Cookie', 'mio_s=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
     return send(res, 200, { ok: true });
   }
   if (!p.startsWith('/api/admin/')) return send(res, 404, { erro: 'não encontrado' });
-  if (!sessaoValida(req)) return send(res, 401, { erro: 'Faça login.' });
+  const usuario = sessaoValida(req);
+  if (!usuario) return send(res, 401, { erro: 'Faça login.' });
+  req.usuario = usuario;
+  const area = areaDaRota(p);
+  if (area === 'admin' ? usuario.papel !== 'admin' : area && !usuario.permissoes.includes(area)) {
+    return send(res, 403, { erro: area === 'admin' ? 'Só administradores podem fazer isso.' : `Seu usuário não tem acesso à área ${NOMES_AREAS[area]}.` });
+  }
+  const por = usuario.nome;
+
+  if (p === '/api/admin/me' && m === 'GET') return send(res, 200, { ...usuario, areas: AREAS, nomes_areas: NOMES_AREAS });
+  if (p === '/api/admin/minha-senha' && m === 'POST') {
+    if (!usuario.id) throw httpErro(400, 'O acesso principal usa a senha do servidor (ADMIN_PASSWORD) e não muda por aqui.');
+    limitar(req, 'troca-senha', 10, 15 * 60e3);
+    const b = await readJson(req);
+    const u = db.prepare('SELECT * FROM usuarios WHERE id=?').get(usuario.id);
+    if (!senhaConfere(b.atual || '', u.senha)) throw httpErro(400, 'A senha atual não confere.');
+    if (String(b.nova || '').length < 8) throw httpErro(400, 'A nova senha precisa ter pelo menos 8 caracteres.');
+    db.prepare('UPDATE usuarios SET senha=?, versao=versao+1 WHERE id=?').run(hashSenha(b.nova), u.id);
+    criarSessao(res, { ...u, versao: u.versao + 1 });
+    evento('senha_trocada', { usuario: u.nome });
+    return send(res, 200, { ok: true });
+  }
+  if (p === '/api/admin/usuarios' && m === 'GET') {
+    return send(res, 200, db.prepare('SELECT * FROM usuarios ORDER BY ativo DESC, nome').all().map(usuarioPublico));
+  }
+  if (p === '/api/admin/usuarios' && m === 'POST') {
+    const v = lerUsuario(await readJson(req));
+    if (db.prepare('SELECT 1 FROM usuarios WHERE email=?').get(v.email)) throw httpErro(409, 'Já existe um usuário com este e-mail.');
+    const info = db.prepare('INSERT INTO usuarios(nome,email,senha,papel,permissoes,ativo,versao,criado_em,criado_por) VALUES(?,?,?,?,?,1,1,?,?)')
+      .run(v.nome, v.email, v.senha, v.papel, v.permissoes, agora(), por);
+    evento('usuario_criado', { usuario: v.nome, email: v.email, papel: v.papel, por });
+    return send(res, 201, usuarioPublico(db.prepare('SELECT * FROM usuarios WHERE id=?').get(info.lastInsertRowid)));
+  }
+  if ((mm = /^\/api\/admin\/usuarios\/(\d+)$/.exec(p)) && (m === 'PATCH' || m === 'DELETE')) {
+    const alvo = db.prepare('SELECT * FROM usuarios WHERE id=?').get(Number(mm[1]));
+    if (!alvo) throw httpErro(404, 'Usuário não encontrado.');
+    const proprio = alvo.id === usuario.id;
+    if (m === 'DELETE') {
+      if (proprio) throw httpErro(409, 'Você não pode excluir o seu próprio usuário.');
+      if (alvo.papel === 'admin' && alvo.ativo && !adminsAtivos(alvo.id) && !CFG.adminPassword) throw httpErro(409, 'Este é o último administrador.');
+      db.prepare('DELETE FROM usuarios WHERE id=?').run(alvo.id);
+      evento('usuario_excluido', { usuario: alvo.nome, por });
+      return send(res, 200, { ok: true });
+    }
+    const b = await readJson(req);
+    const v = lerUsuario(b, alvo);
+    if (proprio && (v.ativo === 0 || v.papel === 'equipe')) throw httpErro(409, 'Você não pode desativar nem tirar o perfil de administrador do seu próprio usuário.');
+    if (v.email && v.email !== alvo.email && db.prepare('SELECT 1 FROM usuarios WHERE email=? AND id<>?').get(v.email, alvo.id)) throw httpErro(409, 'Já existe um usuário com este e-mail.');
+    const novo = { ...alvo, ...v };
+    // Senha nova, desativação ou mudança de acesso encerram as sessões abertas desse usuário.
+    const encerra = v.senha || v.ativo === 0 || (v.papel && v.papel !== alvo.papel) || (v.permissoes && v.permissoes !== alvo.permissoes);
+    db.prepare('UPDATE usuarios SET nome=?, email=?, senha=?, papel=?, permissoes=?, ativo=?, versao=? WHERE id=?')
+      .run(novo.nome, novo.email, novo.senha, novo.papel, novo.permissoes, novo.ativo, alvo.versao + (encerra ? 1 : 0), alvo.id);
+    evento('usuario_editado', { usuario: novo.nome, mudou: Object.keys(b).map((k) => (k === 'senha' ? 'senha' : k)), por });
+    if (proprio && encerra) criarSessao(res, { ...novo, versao: alvo.versao + 1 });
+    return send(res, 200, usuarioPublico(db.prepare('SELECT * FROM usuarios WHERE id=?').get(alvo.id)));
+  }
   if (await fx.rotaAdmin(req, res, url)) return;
 
   if (p === '/api/admin/status' && m === 'GET') {
@@ -996,7 +1131,7 @@ async function rotear(req, res, url) {
     db.prepare('UPDATE produtos SET publicado=?, destaque=?, categoria_site=?, titulo_site=? WHERE id=?').run(
       b.publicado === undefined ? prod.publicado : (b.publicado ? 1 : 0), b.destaque === undefined ? prod.destaque : (b.destaque ? 1 : 0),
       b.categoria_site ?? prod.categoria_site, titulo, id);
-    evento('produto_editado', { id, ...b });
+    evento('produto_editado', { id, ...b, por });
     return send(res, 200, produtoAdmin(db.prepare('SELECT * FROM produtos WHERE id=?').get(id)));
   }
 
@@ -1018,7 +1153,7 @@ async function rotear(req, res, url) {
     const ped = db.prepare('SELECT * FROM pedidos WHERE id=?').get(Number(mm[1]));
     if (!ped) throw httpErro(404, 'Pedido não encontrado.');
     db.prepare('UPDATE pedidos SET status=?, obs_interna=?, atualizado_em=? WHERE id=?').run(b.status || ped.status, b.obs_interna ?? ped.obs_interna, agora(), ped.id);
-    evento('pedido_editado', { codigo: ped.codigo, ...b });
+    evento('pedido_editado', { codigo: ped.codigo, ...b, por });
     return send(res, 200, { ok: true });
   }
 
@@ -1046,7 +1181,7 @@ async function rotear(req, res, url) {
     const t = agora();
     const info = db.prepare('INSERT INTO cupons(codigo,descricao,tipo,valor,minimo,inicio,expira,limite_usos,um_por_cpf,ativo,criado_em,atualizado_em) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
       .run(v.codigo, v.descricao, v.tipo, v.valor, v.minimo, v.inicio, v.expira, v.limite_usos, v.um_por_cpf, v.ativo, t, t);
-    evento('cupom_criado', { codigo: v.codigo, tipo: v.tipo, valor: v.valor, expira: v.expira });
+    evento('cupom_criado', { codigo: v.codigo, tipo: v.tipo, valor: v.valor, expira: v.expira, por });
     return send(res, 201, cupomAdmin(db.prepare('SELECT * FROM cupons WHERE id=?').get(info.lastInsertRowid)));
   }
   if ((mm = /^\/api\/admin\/cupons\/(\d+)$/.exec(p)) && (m === 'PATCH' || m === 'DELETE')) {
@@ -1056,7 +1191,7 @@ async function rotear(req, res, url) {
     if (m === 'DELETE') {
       if (usado) throw httpErro(409, 'Este cupom já foi usado em pedidos. Pause em vez de excluir, para manter o histórico.');
       db.prepare('DELETE FROM cupons WHERE id=?').run(c.id);
-      evento('cupom_excluido', { codigo: c.codigo });
+      evento('cupom_excluido', { codigo: c.codigo, por });
       return send(res, 200, { ok: true });
     }
     const b = await readJson(req);
@@ -1065,7 +1200,7 @@ async function rotear(req, res, url) {
     if (v.codigo !== c.codigo && db.prepare('SELECT 1 FROM cupons WHERE codigo=?').get(v.codigo)) throw httpErro(409, `Já existe um cupom ${v.codigo}.`);
     db.prepare('UPDATE cupons SET codigo=?,descricao=?,tipo=?,valor=?,minimo=?,inicio=?,expira=?,limite_usos=?,um_por_cpf=?,ativo=?,atualizado_em=? WHERE id=?')
       .run(v.codigo, v.descricao, v.tipo, v.valor, v.minimo, v.inicio, v.expira, v.limite_usos, v.um_por_cpf, v.ativo, agora(), c.id);
-    evento('cupom_editado', { codigo: v.codigo, ...b });
+    evento('cupom_editado', { codigo: v.codigo, ...b, por });
     return send(res, 200, cupomAdmin(db.prepare('SELECT * FROM cupons WHERE id=?').get(c.id)));
   }
 

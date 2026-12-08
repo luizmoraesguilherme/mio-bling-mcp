@@ -18,6 +18,12 @@
     .pn-topo nav { display: flex; gap: 4px; margin-left: 12px; overflow-x: auto; }
     .pn-topo nav button { background: none; border: 0; color: #d6e7f7; padding: 8px 14px; border-radius: 20px; cursor: pointer; font-weight: 700; white-space: nowrap; }
     .pn-topo nav button.ativo { background: rgba(255,255,255,.18); color: #fff; }
+    .pn-eu { background: none; border: 0; color: #fff; font-size: 14px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+    .pn-eu:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    .us-areas { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; padding: 8px 0; }
+    .us-areas label { display: flex; gap: 6px; align-items: center; }
+    .us-senha { display: flex; gap: 6px; }
+    .us-senha input { flex: 1; min-width: 0; }
     .pn-topo .sair { margin-left: auto; color: #fff; background: none; border: 1px solid rgba(255,255,255,.5); border-radius: 20px; padding: 6px 14px; cursor: pointer; }
     .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 20px 0; }
     .kpi { background: #fff; border: 1px solid var(--linha); border-radius: var(--raio); padding: 16px; }
@@ -122,7 +128,8 @@
   <section id="tela-login" class="login" hidden>
     <form class="painel-box" id="form-login">
       <img src="/logo.svg" alt="Mio Peça" width="190" height="50" style="margin:0 auto 16px">
-      <div class="campo"><label for="senha">Senha do painel</label><input id="senha" type="password" autocomplete="current-password" required></div>
+      <div class="campo"><label for="email">E-mail</label><input id="email" type="email" autocomplete="username" inputmode="email"></div>
+      <div class="campo" style="margin-top:10px"><label for="senha">Senha</label><input id="senha" type="password" autocomplete="current-password" required></div>
       <div id="login-erro" class="aviso aviso-erro" hidden></div>
       <button class="btn btn-primario btn-bloco" style="margin-top:14px">Entrar</button>
     </form>
@@ -137,8 +144,10 @@
         <button data-aba="pedidos">Pedidos</button>
         <button data-aba="cupons">Cupons</button>
         <button data-aba="fechamento">Fechamento</button>
+        <button data-aba="usuarios">Usuários</button>
       </nav>
-      <a href="/" target="_blank" style="color:#fff;font-size:14px;margin-left:auto">Ver loja ↗</a>
+      <a href="/" target="_blank" style="color:#fff;font-size:14px;margin-left:auto;white-space:nowrap">Ver loja ↗</a>
+      <button class="pn-eu" id="eu" title="Minha conta"></button>
       <button class="sair" id="sair">Sair</button>
     </div></header>
     <main class="container" style="padding-bottom:40px">
@@ -147,6 +156,7 @@
       <section data-painel="pedidos" hidden></section>
       <section data-painel="cupons" hidden></section>
       <section data-painel="fechamento" hidden></section>
+      <section data-painel="usuarios" hidden></section>
     </main>
   </div>
 
