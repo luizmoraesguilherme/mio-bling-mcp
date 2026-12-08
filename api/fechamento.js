@@ -405,11 +405,17 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
     const lojas = canalDaLoja();
     const bl = db.prepare(`SELECT data dia, loja, SUM(CASE WHEN situacao_valor<>2 THEN 1 ELSE 0 END) qtd, SUM(CASE WHEN situacao_valor<>2 THEN total_produtos ELSE 0 END) total FROM fx_bling WHERE data BETWEEN ? AND ? GROUP BY data, loja`).all(P.ini, P.fim);
     const dias = new Map();
-    for (let d = P.ini; d <= P.fim; d = somarDias(d, 1)) dias.set(d, { dia: d, semana: DIA_SEMANA[diaDaSemana(d)], ml: { qtd: 0, bruto: 0, taxas: 0, liquido: 0 }, shopee: { qtd: 0, bruto: 0, taxas: 0, liquido: 0 }, loja: { qtd: 0, bruto: 0, taxas: 0, liquido: 0 }, bling: { qtd: 0, total: 0 } });
+    const zb = () => ({ qtd: 0, total: 0 });
+    for (let d = P.ini; d <= P.fim; d = somarDias(d, 1)) dias.set(d, { dia: d, semana: DIA_SEMANA[diaDaSemana(d)], ml: { qtd: 0, bruto: 0, taxas: 0, liquido: 0 }, shopee: { qtd: 0, bruto: 0, taxas: 0, liquido: 0 }, loja: { qtd: 0, bruto: 0, taxas: 0, liquido: 0 }, bling: { qtd: 0, total: 0, ml: zb(), shopee: zb(), loja: zb() } });
     const somar = (alvo, x) => { alvo.qtd += x.qtd || 0; alvo.bruto = r2(alvo.bruto + (x.bruto || 0)); alvo.taxas = r2(alvo.taxas + (x.taxas || 0)); alvo.liquido = r2(alvo.liquido + (x.liquido || 0)); };
     for (const x of mp) if (dias.has(x.dia)) somar(dias.get(x.dia)[x.canal], x);
     for (const x of sh) if (dias.has(x.dia)) somar(dias.get(x.dia).shopee, x);
-    for (const x of bl) { const d = dias.get(x.dia); if (!d || !['ml', 'shopee', 'loja'].includes(lojas[x.loja]?.canal)) continue; d.bling.qtd += x.qtd || 0; d.bling.total = r2(d.bling.total + (x.total || 0)); }
+    for (const x of bl) {
+      const d = dias.get(x.dia), c = lojas[x.loja]?.canal;
+      if (!d || !['ml', 'shopee', 'loja'].includes(c)) continue;
+      d.bling.qtd += x.qtd || 0; d.bling.total = r2(d.bling.total + (x.total || 0));
+      d.bling[c].qtd += x.qtd || 0; d.bling[c].total = r2(d.bling[c].total + (x.total || 0));
+    }
     return [...dias.values()].map((d) => {
       const vendas = { qtd: d.ml.qtd + d.shopee.qtd + d.loja.qtd, bruto: r2(d.ml.bruto + d.shopee.bruto + d.loja.bruto), taxas: r2(d.ml.taxas + d.shopee.taxas + d.loja.taxas), liquido: r2(d.ml.liquido + d.shopee.liquido + d.loja.liquido) };
       return { ...d, total: vendas, dif_bling: r2(d.bling.total - vendas.bruto) };
@@ -779,7 +785,23 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
     if (!(url.pathname === '/mcp' || url.pathname.startsWith('/mcp/'))) return false;
     const bearer = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
     const naRota = url.pathname.startsWith('/mcp/') ? url.pathname.slice(5) : '';
-    if (!CFG.mcpSecret || !((bearer && igual(bearer, CFG.mcpSecret)) || (naRota && igual(naRota, CFG.mcpSecret)))) { send(res, 401, { error: 'unauthorized' }); return true; }
+    const segredo = naRota.split('/')[0];
+    if (!CFG.mcpSecret || !((bearer && igual(bearer, CFG.mcpSecret)) || (segredo && igual(segredo, CFG.mcpSecret)))) { send(res, 401, { error: 'unauthorized' }); return true; }
+    // Consulta de diagnóstico só de leitura: GET /mcp/<segredo>/diag?tipo=mes&mes=AAAA-MM (ou tipo=dia|semana&data=...)
+    if (req.method === 'GET' && naRota.endsWith('/diag')) {
+      const q = url.searchParams;
+      const f = fechamento(periodo({ tipo: q.get('tipo') || 'mes', data: q.get('data') || undefined, mes: q.get('mes') || undefined, ini: q.get('ini') || undefined, fim: q.get('fim') || undefined }), { detalhes: true });
+      const c = f.conferencia_ml;
+      send(res, 200, {
+        periodo: f.periodo, sincronizacao: f.sincronizacao, total: f.total,
+        canais: f.canais.map((x) => ({ canal: x.canal, qtd: x.qtd, bruto: x.bruto, devolucoes: x.devolucoes, qtd_devolvidos: x.qtd_devolvidos, bling: x.bling && { qtd: x.bling.qtd, total_produtos: x.bling.total_produtos, cancelados: x.bling.cancelados }, dif_bling: x.dif_bling })),
+        conferencia: Object.fromEntries(Object.entries(c).map(([k, v]) => [k, { qtd: v.qtd, valor: v.valor ?? v.diferenca, amostra: v.itens.slice(0, 8) }])),
+        por_dia: (f.por_dia || []).map((d) => ({ dia: d.dia, ml: [d.ml.qtd, d.ml.bruto], bl_ml: [d.bling.ml.qtd, d.bling.ml.total], sh: [d.shopee.qtd, d.shopee.bruto], bl_sh: [d.bling.shopee.qtd, d.bling.shopee.total], lj: [d.loja.qtd, d.loja.bruto], bl_lj: [d.bling.loja.qtd, d.bling.loja.total] })),
+        lojas: db.prepare('SELECT * FROM fx_lojas').all(),
+        reembolsos_ml: db.prepare(`SELECT status, COUNT(*) n, SUM(valor) v, SUM(reembolsado) r FROM fx_mp WHERE canal='ml' AND ${DIA_MP} BETWEEN ? AND ? GROUP BY status`).all(f.periodo.ini, f.periodo.fim),
+      });
+      return true;
+    }
     if (req.method !== 'POST') { send(res, 405, { error: 'method not allowed' }, { Allow: 'POST' }); return true; }
     let payload;
     try { payload = JSON.parse(await readBody(req, 256 * 1024)); } catch { send(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'JSON inválido' } }); return true; }
