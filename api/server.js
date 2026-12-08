@@ -726,8 +726,8 @@ const safeEqual = (a, b) => {
 // ---------------------------------------------------------------------------
 // Usuários do painel e sessão (cookie assinado com HMAC; a versão do usuário invalida sessões antigas)
 // ---------------------------------------------------------------------------
-const AREAS = ['produtos', 'pedidos', 'cupons', 'fechamento'];
-const NOMES_AREAS = { produtos: 'Produtos', pedidos: 'Pedidos', cupons: 'Cupons', fechamento: 'Fechamento' };
+const AREAS = ['produtos', 'pedidos', 'cupons', 'fechamento', 'notas'];
+const NOMES_AREAS = { produtos: 'Produtos', pedidos: 'Pedidos', cupons: 'Cupons', fechamento: 'Fechamento', notas: 'Notas fiscais' };
 function hashSenha(senha) {
   const sal = crypto.randomBytes(16);
   return `scrypt$${sal.toString('base64url')}$${crypto.scryptSync(String(senha), sal, 64).toString('base64url')}`;
@@ -768,6 +768,7 @@ function areaDaRota(p) {
   if (p.startsWith('/api/admin/pedidos')) return 'pedidos';
   if (p.startsWith('/api/admin/cupons')) return 'cupons';
   if (p.startsWith('/api/admin/fechamento')) return 'fechamento';
+  if (p.startsWith('/api/admin/notas')) return 'notas';
   if (p.startsWith('/api/admin/usuarios') || p.startsWith('/api/admin/bling/')) return 'admin';
   return null;
 }
@@ -1093,6 +1094,7 @@ async function rotear(req, res, url) {
     return send(res, 200, usuarioPublico(db.prepare('SELECT * FROM usuarios WHERE id=?').get(alvo.id)));
   }
   if (await fx.rotaAdmin(req, res, url)) return;
+  if (await nf.rotaAdmin(req, res, url, usuario)) return;
 
   if (p === '/api/admin/status' && m === 'GET') {
     const cont = db.prepare(`SELECT COUNT(*) total, SUM(publicado) publicados, SUM(situacao='A') ativos FROM produtos`).get();
@@ -1229,6 +1231,8 @@ async function rotear(req, res, url) {
 
 // Fechamento mensal (ML, Shopee, loja própria × Bling) e o MCP de consulta.
 const fx = require('./fechamento.js')({ db, bling, CFG, evento, httpErro, send, readBody, sessaoValida, DEPS_DIR });
+// Notas fiscais: ocorrências acompanhadas e verificação das NF-e no Bling.
+const nf = require('./notas.js')({ db, bling, evento, httpErro, send, readBody });
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');

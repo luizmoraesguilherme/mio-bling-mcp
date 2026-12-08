@@ -33,7 +33,7 @@
     abaAtual = aba;
     document.querySelectorAll('#abas button').forEach((b) => b.classList.toggle('ativo', b.dataset.aba === aba));
     document.querySelectorAll('[data-painel]').forEach((s) => { s.hidden = s.dataset.painel !== aba; });
-    ({ geral: renderGeral, produtos: renderProdutos, pedidos: renderPedidos, cupons: renderCupons, usuarios: renderUsuarios, fechamento: () => window.MioFechamento && window.MioFechamento.render($('[data-painel=fechamento]'), { api, toast, esc, brl }) })[aba]();
+    ({ geral: renderGeral, produtos: renderProdutos, pedidos: renderPedidos, cupons: renderCupons, usuarios: renderUsuarios, notas: () => window.MioNotas && window.MioNotas.render($('[data-painel=notas]'), { api, toast, esc, brl }), fechamento: () => window.MioFechamento && window.MioFechamento.render($('[data-painel=fechamento]'), { api, toast, esc, brl }) })[aba]();
   }
 
   // ---------------- Visão geral ----------------

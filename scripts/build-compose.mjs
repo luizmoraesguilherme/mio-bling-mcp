@@ -21,6 +21,7 @@ const cfgName = (f) => 'web_' + f.replace(/[^a-z0-9]/gi, '_');
 const configs = {
   api_server: readFileSync(join(root, 'api/server.js'), 'utf8'),
   api_fechamento: readFileSync(join(root, 'api/fechamento.js'), 'utf8'),
+  api_notas: readFileSync(join(root, 'api/notas.js'), 'utf8'),
   nginx_conf: readFileSync(join(root, 'web/nginx.conf'), 'utf8'),
 };
 // Carimba JS e CSS com o hash do conteúdo: arquivo novo = URL nova.
@@ -66,6 +67,8 @@ services:
         target: /app/server.js
       - source: api_fechamento
         target: /app/fechamento.js
+      - source: api_notas
+        target: /app/notas.js
     volumes:
       - mio-loja-data:/data
     healthcheck:

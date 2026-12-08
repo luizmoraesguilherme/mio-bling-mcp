@@ -16,7 +16,7 @@
     .pn-topo .container { display: flex; align-items: center; gap: 16px; min-height: 60px; }
     .pn-topo img { height: 36px; background: #fff; border-radius: 6px; padding: 3px 8px; }
     .pn-topo nav { display: flex; gap: 4px; margin-left: 12px; overflow-x: auto; }
-    .pn-topo nav button { background: none; border: 0; color: #d6e7f7; padding: 8px 14px; border-radius: 20px; cursor: pointer; font-weight: 700; white-space: nowrap; }
+    .pn-topo nav button { background: none; border: 0; color: #d6e7f7; padding: 8px 10px; border-radius: 20px; cursor: pointer; font-weight: 700; white-space: nowrap; }
     .pn-topo nav button.ativo { background: rgba(255,255,255,.18); color: #fff; }
     .pn-eu { background: none; border: 0; color: #fff; font-size: 14px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
     .pn-eu:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
@@ -71,6 +71,28 @@
     .cp-acoes { display: flex; gap: 6px; flex-wrap: wrap; }
     .chip-p { background: #e8eef3; color: var(--texto-2); }
     .chip-ag { background: #e4f1fb; color: var(--azul-vivo); }
+    /* Notas fiscais */
+    .nf-per { font-size: 13px; color: var(--texto-2); display: inline-flex; gap: 6px; align-items: center; }
+    .nf-per input { border: 1px solid #c8d6df; border-radius: 20px; padding: 7px 12px; background: #fff; font-weight: 700; }
+    .nf-sec { margin: 22px 0 10px; font-size: 18px; color: var(--azul-escuro); }
+    .nf-oc { border-left: 4px solid var(--alerta); }
+    .nf-oc-topo { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+    .nf-oc-topo select { border: 1px solid #c8d6df; border-radius: 20px; padding: 6px 12px; background: #fff; font-weight: 700; }
+    .nf-oc details summary { cursor: pointer; font-weight: 700; color: var(--azul-vivo); margin: 4px 0; }
+    .nf-det { margin: 6px 0 10px; padding-left: 20px; font-size: 14px; color: var(--texto-2); }
+    .nf-det li { margin: 3px 0; }
+    .nf-pend { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 8px; }
+    .nf-pend li { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 4px 12px; align-items: center; padding: 8px 10px; border: 1px solid var(--linha); border-radius: 8px; background: #fff; }
+    .nf-pend li label { display: flex; gap: 8px; align-items: flex-start; font-size: 14.5px; cursor: pointer; }
+    .nf-pend li label input { margin-top: 3px; }
+    .nf-pend li.feito label span { text-decoration: line-through; color: var(--texto-2); }
+    .nf-pend li small { grid-column: 1 / -1; color: var(--texto-2); font-size: 12px; padding-left: 24px; }
+    .nf-obs { border: 1px solid #c8d6df; border-radius: 6px; padding: 6px 8px; font-size: 13px; min-width: 0; }
+    @media (max-width: 760px) { .nf-pend li { grid-template-columns: 1fr; } }
+    .nf-nova-pend { display: flex; gap: 8px; }
+    .nf-nova-pend input { flex: 1; min-width: 0; border: 1px solid #c8d6df; border-radius: 8px; padding: 7px 10px; }
+    .fx-kpi.nf-alerta { border-color: var(--alerta); }
+    .fx-kpi.nf-alerta .v { color: var(--alerta); }
     /* Fechamento */
     .fx-topo { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 18px 0 6px; }
     .fx-topo h2 { margin: 0 12px 0 0; font-size: 24px; color: var(--azul-escuro); }
@@ -146,6 +168,7 @@
         <button data-aba="pedidos">Pedidos</button>
         <button data-aba="cupons">Cupons</button>
         <button data-aba="fechamento">Fechamento</button>
+        <button data-aba="notas">Notas fiscais</button>
         <button data-aba="usuarios">Usuários</button>
       </nav>
       <a href="/" target="_blank" style="color:#fff;font-size:14px;margin-left:auto;white-space:nowrap">Ver loja ↗</a>
@@ -158,6 +181,7 @@
       <section data-painel="pedidos" hidden></section>
       <section data-painel="cupons" hidden></section>
       <section data-painel="fechamento" hidden></section>
+      <section data-painel="notas" hidden></section>
       <section data-painel="usuarios" hidden></section>
     </main>
   </div>
@@ -167,5 +191,6 @@
   <script src="config.js"></script>
   <script src="painel.js"></script>
   <script src="fechamento.js"></script>
+  <script src="notas.js"></script>
 </body>
 </html>
