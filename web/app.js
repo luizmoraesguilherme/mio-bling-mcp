@@ -104,7 +104,7 @@
             <button type="submit" aria-label="Buscar">${ic.busca}</button>
           </form>
           <nav class="menu-acoes">
-            <a class="menu-link" href="https://dandecomercial.com.br/a-dande/" target="_blank" rel="noopener">A Dande</a>
+            <a class="menu-link" href="/a-dande.html">A Dande</a>
             <a class="menu-link" href="/loja.html">Produtos</a>
             <a class="telefone" href="tel:+551239362082">${ic.tel.replace(/16/g, '18')}${esc(M.telefone)}</a>
             <a class="social" href="${esc(M.facebook)}" target="_blank" rel="noopener" aria-label="Facebook"><img src="/assets/ic-facebook.png" alt="" width="34" height="34"></a>
