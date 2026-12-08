@@ -33,6 +33,8 @@
     carrinho: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.8a2 2 0 0 0 2-1.5L21 8H6.2"/><circle cx="10" cy="20.5" r="1.3"/><circle cx="18" cy="20.5" r="1.3"/></svg>',
     whats: '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.2-.4.7-1.4.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.5-.3Z"/></svg>',
     tel: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2Z"/></svg>',
+    insta: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.3" cy="6.7" r="1" fill="currentColor" stroke="none"/></svg>',
+    instaCor: '<svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><defs><radialGradient id="ig-g" cx="30%" cy="107%" r="150%"><stop offset="0" stop-color="#fdf497"/><stop offset=".05" stop-color="#fdf497"/><stop offset=".45" stop-color="#fd5949"/><stop offset=".6" stop-color="#d6249f"/><stop offset=".9" stop-color="#285AEB"/></radialGradient></defs><circle cx="17" cy="17" r="17" fill="url(#ig-g)"/><g fill="none" stroke="#fff" stroke-width="2"><rect x="9.5" y="9.5" width="15" height="15" rx="4.5"/><circle cx="17" cy="17" r="3.6"/></g><circle cx="21.6" cy="12.4" r="1" fill="#fff"/></svg>',
     pin: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12Z"/><circle cx="12" cy="10" r="2.5"/></svg>',
     relogio: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
     mail: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>',
@@ -108,6 +110,7 @@
             <a class="menu-link" href="/loja.html">Produtos</a>
             <a class="telefone" href="tel:+551239362082">${ic.tel.replace(/16/g, '18')}${esc(M.telefone)}</a>
             <a class="social" href="${esc(M.facebook)}" target="_blank" rel="noopener" aria-label="Facebook"><img src="/assets/ic-facebook.png" alt="" width="34" height="34"></a>
+            <a class="social" href="${esc(M.instagram)}" target="_blank" rel="noopener" aria-label="Instagram">${ic.instaCor}</a>
             <a class="social" href="${linkWhats()}" target="_blank" rel="noopener" aria-label="WhatsApp"><img src="/assets/ic-whatsapp.png" alt="" width="34" height="34"></a>
             <a href="/carrinho.html" class="btn-carrinho" aria-label="Carrinho">${ic.carrinho}<span class="qtd"></span><span class="txt">Carrinho</span></a>
           </nav>
@@ -141,6 +144,7 @@
             <h4>Loja física</h4>
             <div class="item">${ic.pin}<span>${esc(M.endereco)}<br>${esc(M.cidade)}</span></div>
             <div class="item"><img src="/assets/ic-facebook-rodape.png" alt=""><a href="${esc(M.facebook)}" target="_blank" rel="noopener">@danderefrigeracao</a></div>
+            <div class="item">${ic.insta}<a href="${esc(M.instagram)}" target="_blank" rel="noopener">@refrigeracaodande</a></div>
           </div>
           <div>
             <h4>Institucional</h4>

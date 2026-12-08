@@ -276,7 +276,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .logo .tag { font-family: 'Dande Narrow', var(--fonte); font-size: 12px; color: var(--cinza); text-transform: uppercase; letter-spacing: .08em; border-left: 1px solid var(--linha); padding-left: 10px; line-height: 1.2; }
 .menu-acoes .telefone { font-family: 'Dande Sans', var(--fonte); font-weight: 700; font-size: 17px; color: #727272; text-transform: none; }
 .menu-acoes .telefone svg { color: #3b86ff; }
-.menu-acoes .social img { width: 34px; height: 34px; }
+.menu-acoes .social img, .menu-acoes .social svg { width: 34px; height: 34px; display: block; }
 .menu-acoes .menu-link { font-size: 14px; }
 @media (max-width: 1080px) { .menu-acoes .menu-link, .menu-acoes .telefone { display: none; } }
 @media (max-width: 760px) { .logo img { height: 46px; } .logo .tag { display: none; } .menu-acoes .social { display: none; } }
