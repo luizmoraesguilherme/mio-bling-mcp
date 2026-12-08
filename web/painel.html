@@ -70,6 +70,24 @@
     .fx-topo h2 { margin: 0 12px 0 0; font-size: 24px; color: var(--azul-escuro); }
     .fx-topo select { border: 1px solid #c8d6df; border-radius: 20px; padding: 8px 14px; background: #fff; font-weight: 700; }
     .fx-sync { font-size: 13px; color: var(--texto-2); }
+    .fx-visao { display: inline-flex; background: #fff; border: 1px solid #c8d6df; border-radius: 20px; padding: 3px; }
+    .fx-visao button { border: 0; background: none; padding: 6px 14px; border-radius: 16px; font-weight: 700; color: var(--texto-2); cursor: pointer; }
+    .fx-visao button[aria-pressed="true"] { background: var(--azul-escuro); color: #fff; }
+    .fx-visao button:focus-visible, .fx-seta:focus-visible, .fx-link:focus-visible { outline: 2px solid var(--ciano); outline-offset: 2px; }
+    .fx-nav { display: inline-flex; gap: 6px; align-items: center; }
+    .fx-nav .btn { white-space: nowrap; }
+    .fx-nav input[type=date] { border: 1px solid #c8d6df; border-radius: 20px; padding: 7px 12px; background: #fff; font-weight: 700; }
+    .fx-nav [hidden] { display: none !important; }
+    .fx-seta { width: 34px; height: 34px; border-radius: 50%; border: 1px solid #c8d6df; background: #fff; font-size: 20px; line-height: 1; cursor: pointer; color: var(--azul-escuro); }
+    .fx-seta:disabled { opacity: .35; cursor: default; }
+    .fx-rotulo { margin: 6px 0 0; font-size: 17px; color: var(--azul-escuro); }
+    .fx-comp { margin: -6px 0 14px; font-size: 13.5px; color: var(--texto-2); }
+    .fx-var { font-weight: 700; font-size: 12.5px; }
+    .fx-var.sobe { color: var(--verde); } .fx-var.desce { color: var(--erro); }
+    .fx-dias tr.fds td { background: #fafcfd; }
+    .fx-dias td { position: relative; }
+    .fx-mini { display: block; height: 3px; background: var(--ciano); border-radius: 2px; margin: 4px 0 0 auto; opacity: .7; }
+    .fx-link { background: none; border: 0; padding: 0; font: inherit; font-weight: 700; color: var(--azul-vivo); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
     .fx-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 14px 0 18px; }
     .fx-kpi { background: #fff; border: 1px solid var(--linha); border-radius: var(--raio); padding: 16px; }
     .fx-kpi .l { font-size: 13px; color: var(--texto-2); }

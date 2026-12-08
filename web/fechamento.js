@@ -1,36 +1,77 @@
 // Aba "Fechamento" do painel: bruto, taxas e líquido por canal, conferência com o Bling e importação da Shopee.
 (function () {
   const COR = { tarifa: '#0a4e9b', envio: '#25aae1', mp: '#93d4f0', outras: '#9aa6b0' };
-  let ctx, el, mesAtual, poll;
+  let ctx, el, poll, ultimo = null;
+  const hojeSp = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+  const mesPassado = () => { const d = new Date(Date.now() - 3 * 3600e3); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 7); };
+  // Visão escolhida: dia, semana ou mês. Lembrada neste navegador.
+  let vis = { tipo: 'mes', data: hojeSp(), mes: mesPassado() };
+  try { const v = JSON.parse(localStorage.getItem('mio_fx_vis') || 'null'); if (v && ['dia', 'semana', 'mes'].includes(v.tipo)) vis = { ...vis, tipo: v.tipo }; } catch {}
+  const guardar = () => { try { localStorage.setItem('mio_fx_vis', JSON.stringify({ tipo: vis.tipo })); } catch {} };
+  const consulta = () => (vis.tipo === 'mes' ? `tipo=mes&mes=${vis.mes}` : `tipo=${vis.tipo}&data=${vis.data}`);
 
   const mesNome = (m) => { const [a, n] = m.split('-'); return new Date(+a, +n - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }); };
   const pct = (v) => `${(Number(v) || 0).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`;
   const quando = (s) => (s ? new Date(s).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'nunca');
+  const diaCurto = (d) => d.split('-').reverse().slice(0, 2).join('/');
 
   async function render(alvo, c) {
     ctx = c; el = alvo;
     const { api, esc } = ctx;
     const info = await api('/api/admin/fechamento/meses');
-    mesAtual = mesAtual || info.meses[1] || info.meses[0]; // padrão: mês anterior (o que se fecha)
     const opcoes = new Set(info.meses);
     for (let i = 0; i < 12; i++) { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - i); opcoes.add(d.toISOString().slice(0, 7)); }
     el.innerHTML = `
       <div class="fx-topo">
         <h2>Fechamento</h2>
-        <label><span class="sr">Mês</span><select id="fx-mes">${[...opcoes].sort().reverse().map((m) => `<option value="${m}" ${m === mesAtual ? 'selected' : ''}>${esc(mesNome(m))}</option>`).join('')}</select></label>
-        <button class="btn btn-pequeno btn-primario" id="fx-sync">Atualizar dados do mês</button>
+        <div class="fx-visao" role="group" aria-label="Visão">
+          ${[['dia', 'Dia'], ['semana', 'Semana'], ['mes', 'Mês']].map(([k, n]) => `<button type="button" data-vis="${k}" aria-pressed="${vis.tipo === k}">${n}</button>`).join('')}
+        </div>
+        <div class="fx-nav">
+          <button type="button" class="fx-seta" id="fx-ant" aria-label="Período anterior">‹</button>
+          <input type="date" id="fx-data" max="${hojeSp()}" aria-label="Escolher dia">
+          <select id="fx-mes" aria-label="Escolher mês">${[...opcoes].sort().reverse().map((m) => `<option value="${m}">${esc(mesNome(m))}</option>`).join('')}</select>
+          <button type="button" class="fx-seta" id="fx-prox" aria-label="Próximo período">›</button>
+          <button type="button" class="btn btn-pequeno" id="fx-hoje"></button>
+        </div>
+        <button class="btn btn-pequeno btn-primario" id="fx-sync">Atualizar dados</button>
         <span class="fx-sync" id="fx-sync-txt"></span>
       </div>
+      <p class="fx-rotulo" id="fx-rotulo"></p>
       <div id="fx-corpo"><div class="carregando">Carregando…</div></div>`;
-    el.querySelector('#fx-mes').onchange = (e) => { mesAtual = e.target.value; carregar(); };
+    el.querySelectorAll('[data-vis]').forEach((b) => (b.onclick = () => { vis.tipo = b.dataset.vis; if (vis.tipo !== 'mes') vis.data = vis.data > hojeSp() ? hojeSp() : vis.data; guardar(); controles(); carregar(); }));
+    el.querySelector('#fx-data').onchange = (e) => { if (e.target.value) { vis.data = e.target.value; carregar(); } };
+    el.querySelector('#fx-mes').onchange = (e) => { vis.mes = e.target.value; carregar(); };
+    el.querySelector('#fx-ant').onclick = () => andar(-1);
+    el.querySelector('#fx-prox').onclick = () => andar(1);
+    el.querySelector('#fx-hoje').onclick = () => { vis.data = hojeSp(); vis.mes = hojeSp().slice(0, 7); carregar(); };
     el.querySelector('#fx-sync').onclick = sincronizar;
+    controles();
     if (info.estado.rodando) acompanhar();
+    carregar();
+  }
+  function controles() {
+    el.querySelectorAll('[data-vis]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.vis === vis.tipo)));
+    const d = el.querySelector('#fx-data'), m = el.querySelector('#fx-mes');
+    d.hidden = vis.tipo === 'mes'; m.hidden = vis.tipo !== 'mes';
+    d.value = vis.data;
+    if (![...m.options].some((o) => o.value === vis.mes)) m.insertAdjacentHTML('afterbegin', `<option value="${vis.mes}">${mesNome(vis.mes)}</option>`);
+    m.value = vis.mes;
+    el.querySelector('#fx-hoje').textContent = { dia: 'Hoje', semana: 'Esta semana', mes: 'Este mês' }[vis.tipo];
+    const hoje = hojeSp();
+    el.querySelector('#fx-prox').disabled = vis.tipo === 'mes' ? vis.mes >= hoje.slice(0, 7) : (ultimo?.periodo?.fim || vis.data) >= hoje;
+  }
+  function andar(n) {
+    if (vis.tipo === 'mes') { const [a, m] = vis.mes.split('-').map(Number); vis.mes = new Date(Date.UTC(a, m - 1 + n, 1)).toISOString().slice(0, 7); }
+    else { const d = new Date(`${vis.data}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n * (vis.tipo === 'semana' ? 7 : 1)); vis.data = d.toISOString().slice(0, 10); if (vis.data > hojeSp()) vis.data = hojeSp(); }
     carregar();
   }
 
   async function sincronizar() {
     const { api, toast } = ctx;
-    try { await api('/api/admin/fechamento/sincronizar', { method: 'POST', body: { mes: mesAtual } }); toast('Atualizando Mercado Pago e Bling…'); acompanhar(); }
+    const P = ultimo?.periodo;
+    const body = vis.tipo === 'mes' ? { mes: vis.mes } : { ini: P?.ini || vis.data, fim: P?.fim || vis.data };
+    try { await api('/api/admin/fechamento/sincronizar', { method: 'POST', body }); toast('Atualizando Mercado Pago e Bling…'); acompanhar(); }
     catch (e) { toast(e.message, true); }
   }
   function acompanhar() {
@@ -41,7 +82,7 @@
     poll = setInterval(async () => {
       const e = await api('/api/admin/fechamento/estado').catch(() => null);
       if (!e) return;
-      txt.textContent = e.rodando ? `Lendo ${e.etapa || '…'} (${mesNome(e.mes)})` : '';
+      txt.textContent = e.rodando ? `Lendo ${e.etapa || '…'} (${/^\d{4}-\d{2}$/.test(e.mes || '') ? mesNome(e.mes) : e.rotulo || ''})` : '';
       if (!e.rodando) { clearInterval(poll); btn.disabled = false; toast(e.erro ? `Terminou com erro: ${e.erro}` : 'Dados atualizados', !!e.erro); carregar(); }
     }, 2500);
   }
@@ -51,11 +92,20 @@
     const corpo = el.querySelector('#fx-corpo');
     corpo.innerHTML = '<div class="carregando">Calculando…</div>';
     let f;
-    try { f = await api('/api/admin/fechamento?mes=' + mesAtual); } catch (e) { corpo.innerHTML = `<div class="aviso aviso-erro">${esc(e.message)}</div>`; return; }
+    controles();
+    try { f = await api('/api/admin/fechamento?' + consulta()); } catch (e) { corpo.innerHTML = `<div class="aviso aviso-erro">${esc(e.message)}</div>`; return; }
+    ultimo = f; controles();
+    const P = f.periodo;
+    el.querySelector('#fx-rotulo').innerHTML = `<b>${esc(f.rotulo.charAt(0).toUpperCase() + f.rotulo.slice(1))}</b>${P.em_andamento ? ' <span class="chip chip-a">em andamento</span>' : ''}`;
     const s = f.sincronizacao;
-    el.querySelector('#fx-sync-txt').textContent = s.mp || s.bling ? `Mercado Pago: ${quando(s.mp?.em)} · Bling: ${quando(s.bling?.em)}` : '';
+    el.querySelector('#fx-sync-txt').textContent = s.mp || s.bling ? `Mercado Pago: ${quando(s.mp?.em)}${s.mp?.parcial ? ' (parcial)' : ''} · Bling: ${quando(s.bling?.em)}${s.bling?.parcial ? ' (parcial)' : ''}` : '';
     const ml = f.canais.find((c) => c.canal === 'ml'), sh = f.canais.find((c) => c.canal === 'shopee'), lj = f.canais.find((c) => c.canal === 'loja');
     const semDados = !s.mp && !s.bling;
+    const parcial = !semDados && (s.mp?.parcial || s.bling?.parcial);
+    const a = f.anterior;
+    const varia = (v, b) => { if (!b) return ''; const x = ((v - b) / Math.abs(b)) * 100; return `<span class="fx-var ${x >= 0 ? 'sobe' : 'desce'}">${x >= 0 ? '▲' : '▼'} ${pct(Math.abs(x))}</span>`; };
+    const nomeAnt = { dia: 'o dia anterior', semana: 'a semana anterior', mes: P.em_andamento ? 'o mesmo trecho do mês anterior' : 'o mês anterior' }[P.tipo] || 'o período anterior';
+    const lib = f.liberado_no_periodo;
     const erros = Object.values(s).filter((x) => x.erro).map((x) => `${x.fonte === 'mp' ? 'Mercado Pago' : 'Bling'}: ${x.erro}`);
     const dif = (v) => (v === null || v === undefined ? '<span style="color:var(--texto-2)">—</span>' : `<span class="fx-dif ${Math.abs(v) < 0.01 ? 'zero' : v < 0 ? 'neg' : 'pos'}">${Math.abs(v) < 0.01 ? 'bate' : brl(v)}</span>`);
     const linha = (c, sub) => `<tr class="${sub ? 'sub' : ''}">
@@ -72,24 +122,29 @@
     const cf = f.conferencia_ml;
 
     corpo.innerHTML = `
-      ${semDados ? `<div class="aviso aviso-info">${esc(mesNome(mesAtual))} ainda não foi carregado. Clique em <b>Atualizar dados do mês</b>: leva de 1 a 3 minutos.</div>` : ''}
+      ${semDados ? `<div class="aviso aviso-info">Este período ainda não foi carregado. Clique em <b>Atualizar dados</b>: leva de 1 a 3 minutos.</div>` : ''}
+      ${parcial ? `<div class="aviso aviso-info">Parte deste período ainda não foi atualizada do Mercado Pago e do Bling. Clique em <b>Atualizar dados</b> para garantir que está completo.</div>` : ''}
       ${erros.length ? `<div class="aviso aviso-erro">${erros.map(esc).join('<br>')}</div>` : ''}
       <div class="fx-kpis">
-        <div class="fx-kpi"><div class="l">Vendido (bruto)</div><div class="v">${brl(f.total.bruto)}</div><div class="s">${f.total.qtd.toLocaleString('pt-BR')} vendas</div></div>
-        <div class="fx-kpi"><div class="l">Taxas</div><div class="v">${brl(f.total.taxas)}</div><div class="s">${pct(f.total.pct_taxas)} do bruto</div></div>
-        <div class="fx-kpi liquido"><div class="l">Líquido</div><div class="v">${brl(f.total.liquido)}</div><div class="s">ML: ${brl(ml.liberado)} liberado · ${brl(ml.a_liberar)} a liberar</div></div>
-        <div class="fx-kpi"><div class="l">Devoluções (ML)</div><div class="v">${brl(ml.devolucoes)}</div><div class="s">${(ml.qtd_devolvidos || 0).toLocaleString('pt-BR')} vendas devolvidas</div></div>
+        <div class="fx-kpi"><div class="l">Vendido (bruto)</div><div class="v">${brl(f.total.bruto)}</div><div class="s">${f.total.qtd.toLocaleString('pt-BR')} vendas ${varia(f.total.bruto, a.bruto)}</div></div>
+        <div class="fx-kpi"><div class="l">Taxas</div><div class="v">${brl(f.total.taxas)}</div><div class="s">${pct(f.total.pct_taxas)} do bruto · devoluções ML ${brl(ml.devolucoes)}</div></div>
+        <div class="fx-kpi liquido"><div class="l">Líquido das vendas</div><div class="v">${brl(f.total.liquido)}</div><div class="s">${varia(f.total.liquido, a.liquido)} ML: ${brl(ml.a_liberar)} ainda a liberar</div></div>
+        <div class="fx-kpi"><div class="l">Liberado no Mercado Pago</div><div class="v">${brl(lib.total)}</div><div class="s">${lib.qtd.toLocaleString('pt-BR')} pagamentos ficaram disponíveis para saque</div></div>
       </div>
+
+      <p class="fx-comp">Comparando com ${nomeAnt} (${diaCurto(a.ini)}${a.ini !== a.fim ? ` a ${diaCurto(a.fim)}` : ''}): bruto ${brl(a.bruto)}, líquido ${brl(a.liquido)}, ${a.qtd.toLocaleString('pt-BR')} ${a.qtd === 1 ? 'venda' : 'vendas'}.</p>
 
       <div class="tab-wrap" style="max-height:none"><table class="tabela fx-tab">
         <thead><tr><th>Canal</th><th class="num">Vendas</th><th class="num">Bruto</th><th class="num">Taxas</th><th class="num">Líquido</th><th class="num">Bling (pedidos · produtos)</th><th class="num">Bling − bruto</th></tr></thead>
         <tbody>
           ${linha(ml)}${ml.sub.map((x) => linha(x, true)).join('')}
-          ${sh.qtd ? linha(sh) : `<tr><td>Shopee<br><small style="color:var(--alerta)">Falta importar o relatório do mês</small></td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">${sh.bling.qtd.toLocaleString('pt-BR')} · ${brl(sh.bling.total_produtos)}</td><td class="num">${dif(null)}</td></tr>`}
+          ${sh.qtd ? linha(sh) : `<tr><td>Shopee<br><small style="color:var(--alerta)">${P.tipo === 'mes' ? 'Falta importar o relatório do mês' : 'Sem pedidos do relatório nestes dias'}</small></td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">${sh.bling.qtd.toLocaleString('pt-BR')} · ${brl(sh.bling.total_produtos)}</td><td class="num">${dif(null)}</td></tr>`}
           ${lj.qtd || lj.bling.qtd ? linha(lj) : ''}
           ${f.canais.filter((c) => c.canal === 'outros').map((c) => linha(c)).join('')}
           <tr class="total"><td>Total</td><td class="num">${f.total.qtd.toLocaleString('pt-BR')}</td><td class="num">${brl(f.total.bruto)}</td><td class="num">${brl(f.total.taxas)}</td><td class="num">${brl(f.total.liquido)}</td><td></td><td></td></tr>
         </tbody></table></div>
+
+      ${f.por_dia ? diaADia(f.por_dia) : ''}
 
       <div class="fx-grade">
         <div class="painel-box">
@@ -111,36 +166,62 @@
             <button data-tipo="casados_por_valor"><span>Carrinhos casados por valor e data <small style="color:var(--texto-2)">(conferir)</small></span><b>${cf.casados_por_valor.qtd} · ${brl(cf.casados_por_valor.valor)}</b></button>
           </div>
           <p style="margin:12px 0 0;display:flex;gap:8px;flex-wrap:wrap">
-            <a class="btn btn-pequeno" href="/api/admin/fechamento/exportar?mes=${mesAtual}&tipo=divergencias">Baixar divergências</a>
-            <a class="btn btn-pequeno" href="/api/admin/fechamento/exportar?mes=${mesAtual}&tipo=mp">Baixar vendas ML (taxa por venda)</a>
-            <a class="btn btn-pequeno" href="/api/admin/fechamento/exportar?mes=${mesAtual}&tipo=bling">Baixar pedidos Bling</a>
+            <a class="btn btn-pequeno" href="/api/admin/fechamento/exportar?${consulta()}&base=divergencias">Baixar divergências</a>
+            <a class="btn btn-pequeno" href="/api/admin/fechamento/exportar?${consulta()}&base=mp">Baixar vendas no Mercado Pago (taxa por venda)</a>
+            <a class="btn btn-pequeno" href="/api/admin/fechamento/exportar?${consulta()}&base=bling">Baixar pedidos Bling</a>
+            ${f.por_dia ? `<a class="btn btn-pequeno" href="/api/admin/fechamento/exportar?${consulta()}&base=dias">Baixar dia a dia</a>` : ''}
           </p>
         </div>
       </div>
 
       <div class="painel-box" style="margin-top:16px">
         <h2>Shopee</h2>
-        ${sh.qtd ? `<p style="margin:0 0 10px">Importado: ${sh.qtd.toLocaleString('pt-BR')} pedidos (${esc(sh.arquivos || '')}, em ${quando(sh.importado_em)}). Comissão ${brl(sh.detalhe_taxas.comissao)} · serviço ${brl(sh.detalhe_taxas.servico)} · transação ${brl(sh.detalhe_taxas.transacao)} · outras ${brl(sh.detalhe_taxas.outras)}.</p>` : '<p style="margin:0 0 10px">A API da Shopee ainda não foi liberada. No Seller Center, vá em <b>Minha Renda → Relatório de renda</b>, exporte o mês (Excel) e envie aqui. Pode enviar de novo quando quiser: os pedidos são atualizados, não duplicados.</p>'}
+        ${sh.qtd ? `<p style="margin:0 0 10px">Importado: ${sh.qtd.toLocaleString('pt-BR')} pedido(s) neste período${sh.arquivos ? ` (${esc(sh.arquivos)}, em ${quando(sh.importado_em)})` : ''}. Comissão ${brl(sh.detalhe_taxas.comissao)} · serviço ${brl(sh.detalhe_taxas.servico)} · transação ${brl(sh.detalhe_taxas.transacao)} · outras ${brl(sh.detalhe_taxas.outras)}.</p>` : '<p style="margin:0 0 10px">A API da Shopee ainda não foi liberada. No Seller Center, vá em <b>Minha Renda → Relatório de renda</b>, exporte o mês (Excel) e envie aqui. Pode enviar de novo quando quiser: os pedidos são atualizados, não duplicados.</p>'}
         <label class="btn btn-pequeno" style="cursor:pointer">Enviar relatório da Shopee<input type="file" id="fx-arq" accept=".xlsx,.xls,.csv" hidden></label>
         <div id="fx-shopee"></div>
       </div>
       <ul class="fx-notas">${f.notas.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>`;
 
     corpo.querySelectorAll('[data-tipo]').forEach((b) => (b.onclick = () => verLista(b.dataset.tipo, b.querySelector('span').textContent)));
+    corpo.querySelectorAll('[data-dia]').forEach((b) => (b.onclick = () => { vis.tipo = 'dia'; vis.data = b.dataset.dia; guardar(); carregar(); window.scrollTo({ top: 0, behavior: 'smooth' }); }));
     corpo.querySelector('#fx-arq').onchange = (e) => e.target.files[0] && enviarShopee(e.target.files[0]);
+  }
+
+  function diaADia(dias) {
+    const { esc, brl } = ctx;
+    const hoje = hojeSp();
+    const lista = dias.filter((d) => d.dia <= hoje);
+    const dif = (v, temVenda) => (!temVenda ? '<span style="color:var(--texto-2)">—</span>' : `<span class="fx-dif ${Math.abs(v) < 0.01 ? 'zero' : v < 0 ? 'neg' : 'pos'}">${Math.abs(v) < 0.01 ? 'bate' : brl(v)}</span>`);
+    const celula = (c) => (c.qtd ? `${brl(c.bruto)}<br><small style="color:var(--texto-2)">${c.qtd}</small>` : '<span style="color:var(--texto-2)">—</span>');
+    const max = Math.max(1, ...lista.map((d) => d.total.bruto));
+    return `
+      <div class="painel-box" style="margin-top:16px">
+        <h2>Dia a dia</h2>
+        <div class="tab-wrap" style="max-height:60vh"><table class="tabela fx-tab fx-dias">
+          <thead><tr><th>Dia</th><th class="num">Mercado Livre</th><th class="num">Shopee</th><th class="num">Loja própria</th><th class="num">Bruto</th><th class="num">Taxas</th><th class="num">Líquido</th><th class="num">Bling (produtos)</th><th class="num">Bling − bruto</th></tr></thead>
+          <tbody>${lista.map((d) => `<tr class="${d.semana === 'domingo' || d.semana === 'sábado' ? 'fds' : ''}">
+            <td><button type="button" class="fx-link" data-dia="${d.dia}">${diaCurto(d.dia)}</button> <small style="color:var(--texto-2)">${esc(d.semana.slice(0, 3))}</small></td>
+            <td class="num">${celula(d.ml)}</td><td class="num">${celula(d.shopee)}</td><td class="num">${celula(d.loja)}</td>
+            <td class="num"><b>${brl(d.total.bruto)}</b><span class="fx-mini" style="width:${(d.total.bruto / max) * 100}%"></span></td>
+            <td class="num">${brl(d.total.taxas)}</td><td class="num">${brl(d.total.liquido)}</td>
+            <td class="num">${d.bling.qtd ? `${brl(d.bling.total)}<br><small style="color:var(--texto-2)">${d.bling.qtd}</small>` : '<span style="color:var(--texto-2)">—</span>'}</td>
+            <td class="num">${dif(d.dif_bling, d.total.qtd || d.bling.qtd)}</td></tr>`).join('')}</tbody>
+        </table></div>
+        <p style="font-size:12.5px;color:var(--texto-2);margin:8px 0 0">Clique no dia para abrir o fechamento dele. Diferença pequena entre dias vizinhos costuma ser venda aprovada perto da meia-noite, que entra no Bling no dia seguinte.</p>
+      </div>`;
   }
 
   async function verLista(tipo, titulo) {
     const { api, esc, brl } = ctx;
-    const c = await api('/api/admin/fechamento/conferencia?mes=' + mesAtual);
+    const c = await api('/api/admin/fechamento/conferencia?' + consulta());
     const g = c[tipo];
     const cols = { pagos_sem_pedido_bling: [['pedido', 'Pedido ML'], ['aprovado', 'Aprovado'], ['valor', 'Valor'], ['descricao', 'Produto']], cancelado_no_bling: [['pedido', 'Pedido ML'], ['bling', 'Pedido Bling'], ['valor', 'Valor']],
       valor_diferente: [['pedido', 'Pedido ML'], ['bling', 'Pedido Bling'], ['valor_ml', 'ML'], ['valor_bling', 'Bling'], ['diferenca', 'Diferença']], bling_sem_pagamento: [['bling', 'Pedido Bling'], ['pedido', 'Nº no ML'], ['data', 'Data'], ['valor', 'Valor']], casados_por_valor: [['bling', 'Pedido Bling'], ['pacote', 'Nº do pacote'], ['pedidos_ml', 'Pedidos ML'], ['data', 'Data'], ['valor', 'Valor'], ['como', 'Como']] }[tipo];
     const fmt = (k, v) => (/valor|diferenca/.test(k) ? brl(v) : k === 'aprovado' ? new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : esc(v ?? ''));
-    document.getElementById('dlg-titulo').textContent = `${titulo.trim()} — ${mesNome(mesAtual)}`;
+    document.getElementById('dlg-titulo').textContent = `${titulo.trim()} — ${ultimo?.rotulo || ''}`;
     document.getElementById('dlg-corpo').innerHTML = (g.obs ? `<p class="aviso aviso-info">${esc(g.obs)}</p>` : '') + (g.itens.length
       ? `<table class="tabela fx-tab"><thead><tr>${cols.map(([, n]) => `<th class="${/Valor|ML$|Bling$|Diferença/.test(n) && n !== 'Pedido Bling' && n !== 'Nº no ML' ? 'num' : ''}">${n}</th>`).join('')}</tr></thead><tbody>${g.itens.map((x) => `<tr>${cols.map(([k]) => `<td class="${/valor|diferenca/.test(k) ? 'num' : ''}">${fmt(k, x[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>`
-      : '<p>Nada aqui neste mês.</p>');
+      : '<p>Nada aqui neste período.</p>');
     document.getElementById('dlg').showModal();
   }
 

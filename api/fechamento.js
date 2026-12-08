@@ -64,6 +64,45 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
     return { ini: `${mes}-01`, fim: `${mes}-${String(ultimo).padStart(2, '0')}` };
   };
   const somarDias = (data, n) => { const d = new Date(`${data}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const hojeSp = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+  const dataBr = (d) => d.split('-').reverse().join('/');
+  const NOME_MES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  const DIA_SEMANA = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  const diaDaSemana = (d) => new Date(`${d}T12:00:00Z`).getUTCDay();
+  const validarData = (d) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) || Number.isNaN(new Date(`${d}T12:00:00Z`).getTime())) throw httpErro(400, 'Data inválida. Use AAAA-MM-DD.');
+    return d;
+  };
+  // Período de fechamento: dia, semana (segunda a domingo), mês ou intervalo livre. Datas no horário de São Paulo.
+  function periodo({ tipo = 'mes', data, mes, ini, fim } = {}) {
+    let P;
+    if (tipo === 'dia') { const d = validarData(data || hojeSp()); P = { ini: d, fim: d, rotulo: `${DIA_SEMANA[diaDaSemana(d)]}, ${dataBr(d)}`, anterior: somarDias(d, -1), proximo: somarDias(d, 1) }; }
+    else if (tipo === 'semana') {
+      const d = validarData(data || hojeSp());
+      const seg = somarDias(d, -((diaDaSemana(d) + 6) % 7));
+      P = { ini: seg, fim: somarDias(seg, 6), rotulo: `Semana de ${dataBr(seg).slice(0, 5)} a ${dataBr(somarDias(seg, 6))}`, anterior: somarDias(seg, -7), proximo: somarDias(seg, 7) };
+    } else if (tipo === 'periodo') {
+      validarData(ini); validarData(fim);
+      if (fim < ini) throw httpErro(400, 'A data final precisa ser depois da inicial.');
+      if (diasEntre(ini, fim) > 92) throw httpErro(400, 'Escolha um intervalo de até 3 meses.');
+      P = { ini, fim, rotulo: `${dataBr(ini)} a ${dataBr(fim)}` };
+    } else {
+      tipo = 'mes';
+      const m = validarMes(mes || (data ? String(data).slice(0, 7) : hojeSp().slice(0, 7)));
+      const l = limitesMes(m);
+      const [a, n] = m.split('-').map(Number);
+      const ant = new Date(Date.UTC(a, n - 2, 1)).toISOString().slice(0, 7), prox = new Date(Date.UTC(a, n, 1)).toISOString().slice(0, 7);
+      P = { ...l, rotulo: `${NOME_MES[n - 1]} de ${a}`, mes: m, anterior: ant, proximo: prox };
+    }
+    P.tipo = tipo;
+    P.dias = diasEntre(P.ini, P.fim) + 1;
+    P.meses = mesesEntre(P.ini, P.fim);
+    P.em_andamento = P.fim >= hojeSp();
+    return P;
+  }
+  const mesesEntre = (ini, fim) => { const out = []; let m = ini.slice(0, 7); while (m <= fim.slice(0, 7)) { out.push(m); const [a, n] = m.split('-').map(Number); m = new Date(Date.UTC(a, n, 1)).toISOString().slice(0, 7); } return out; };
+  // Dia (São Paulo) do pagamento no Mercado Pago: data de aprovação, ou de criação se ainda não aprovado.
+  const DIA_MP = "date(COALESCE(aprovado, criado), '-3 hours')";
 
   // -------------------------------------------------------------------------
   // Mercado Pago
@@ -118,11 +157,10 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
     outras=excluded.outras, liquido=excluded.liquido, liquido_mp=excluded.liquido_mp, liberacao=excluded.liberacao, liberado=excluded.liberado,
     metodo=excluded.metodo, envio_tipo=excluded.envio_tipo, sync_em=excluded.sync_em`);
 
-  // Busca os pagamentos aprovados no mês, com 3 dias de margem para casar pedidos na virada do mês.
-  async function syncMp(mes) {
+  // Busca os pagamentos aprovados no intervalo, com dias de margem para casar pedidos na virada do período.
+  async function syncMp(ini, fim, margem = 3) {
     if (!CFG.mpToken) throw new Error('Sem MP_ACCESS_TOKEN configurado.');
-    const { ini, fim } = limitesMes(mes);
-    const begin = `${somarDias(ini, -3)}T00:00:00.000-03:00`, end = `${somarDias(fim, 3)}T23:59:59.999-03:00`;
+    const begin = `${somarDias(ini, -margem)}T00:00:00.000-03:00`, end = `${somarDias(fim, margem)}T23:59:59.999-03:00`;
     let offset = 0, total = Infinity, n = 0;
     const em = agora();
     while (offset < total && offset < 10000) {
@@ -149,12 +187,11 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
     ON CONFLICT(id) DO UPDATE SET numero=excluded.numero, numero_loja=excluded.numero_loja, data=excluded.data, mes=excluded.mes, total=excluded.total,
     total_produtos=excluded.total_produtos, situacao_id=excluded.situacao_id, situacao_valor=excluded.situacao_valor, loja=excluded.loja, sync_em=excluded.sync_em`);
 
-  async function syncBling(mes) {
-    const { ini, fim } = limitesMes(mes);
+  async function syncBling(ini, fim, margem = 3) {
     const em = agora();
     let n = 0;
     for (let pagina = 1; pagina < 400; pagina++) {
-      const r = await bling('GET', '/pedidos/vendas', { query: { pagina, limite: 100, dataInicial: somarDias(ini, -3), dataFinal: somarDias(fim, 3) } });
+      const r = await bling('GET', '/pedidos/vendas', { query: { pagina, limite: 100, dataInicial: somarDias(ini, -margem), dataFinal: somarDias(fim, margem) } });
       const lista = r?.data || [];
       for (const p of lista) {
         insBling.run({
@@ -186,17 +223,21 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
   // -------------------------------------------------------------------------
   // Sincronização
   // -------------------------------------------------------------------------
-  const estado = { rodando: false, mes: null, etapa: '', erro: null, fim: null };
-  async function sincronizar(mes, fontes = ['mp', 'bling']) {
-    validarMes(mes);
+  // alvo: "AAAA-MM" (mês inteiro) ou { ini, fim } (intervalo; registrado como "ini..fim").
+  const estado = { rodando: false, mes: null, rotulo: '', etapa: '', erro: null, fim: null };
+  async function sincronizar(alvo, fontes = ['mp', 'bling']) {
+    let ini, fim, chave, margem = 3;
+    if (typeof alvo === 'string') { validarMes(alvo); ({ ini, fim } = limitesMes(alvo)); chave = alvo; }
+    else { ({ ini, fim } = alvo); validarData(ini); validarData(fim); chave = ini === limitesMes(ini.slice(0, 7)).ini && fim === limitesMes(ini.slice(0, 7)).fim ? ini.slice(0, 7) : `${ini}..${fim}`; margem = 1; }
+    const mes = chave;
     if (estado.rodando) return estado;
-    Object.assign(estado, { rodando: true, mes, etapa: '', erro: null, fim: null });
+    Object.assign(estado, { rodando: true, mes, rotulo: chave.includes('..') ? `${dataBr(ini)} a ${dataBr(fim)}` : chave, etapa: '', erro: null, fim: null });
     const reg = db.prepare('INSERT INTO fx_sync (mes,fonte,em,qtd,erro) VALUES (?,?,?,?,?) ON CONFLICT(mes,fonte) DO UPDATE SET em=excluded.em, qtd=excluded.qtd, erro=excluded.erro');
     try {
       for (const f of fontes) {
         estado.etapa = f === 'mp' ? 'Mercado Pago' : 'Bling';
         try {
-          const n = f === 'mp' ? await syncMp(mes) : await syncBling(mes);
+          const n = f === 'mp' ? await syncMp(ini, fim, margem) : await syncBling(ini, fim, margem);
           reg.run(mes, f, agora(), n, null);
         } catch (e) {
           reg.run(mes, f, agora(), 0, e.message.slice(0, 500));
@@ -222,6 +263,16 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
     const ant = new Date(Date.UTC(+atual.slice(0, 4), +atual.slice(5, 7) - 2, 1)).toISOString().slice(0, 7);
     (async () => { await sincronizar(ant); await sincronizar(atual); })().catch(() => {});
   }, 10 * 60e3).unref();
+  // De hora em hora (7h às 22h), atualiza os últimos 3 dias para a visão diária ficar em dia.
+  setInterval(() => {
+    const sp = new Date(Date.now() - 3 * 3600e3), h = sp.getUTCHours();
+    if (h < 7 || h > 22 || estado.rodando || !CFG.mpToken) return;
+    const chave = `${sp.toISOString().slice(0, 13)}`;
+    if (db.prepare("SELECT v FROM kv WHERE k='fx_auto_h'").get()?.v === JSON.stringify(chave)) return;
+    db.prepare("INSERT INTO kv(k,v) VALUES('fx_auto_h',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").run(JSON.stringify(chave));
+    const hoje = hojeSp();
+    sincronizar({ ini: somarDias(hoje, -2), fim: hoje }).catch(() => {});
+  }, 5 * 60e3).unref();
 
   // -------------------------------------------------------------------------
   // Cálculo do fechamento
@@ -242,19 +293,19 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
     return o;
   }
 
-  function somaBling(mes, canal) {
+  function somaBling(P, canal) {
     const lojas = Object.values(canalDaLoja()).filter((l) => l.canal === canal).map((l) => l.loja);
     if (!lojas.length) return { qtd: 0, total: 0, total_produtos: 0, cancelados: 0, lojas: [] };
     const ph = lojas.map(() => '?').join(',');
     const s = db.prepare(`SELECT SUM(CASE WHEN situacao_valor<>2 THEN 1 ELSE 0 END) qtd, SUM(CASE WHEN situacao_valor<>2 THEN total ELSE 0 END) total,
       SUM(CASE WHEN situacao_valor<>2 THEN total_produtos ELSE 0 END) total_produtos, SUM(CASE WHEN situacao_valor=2 THEN 1 ELSE 0 END) cancelados
-      FROM fx_bling WHERE mes=? AND loja IN (${ph})`).get(mes, ...lojas);
+      FROM fx_bling WHERE data BETWEEN ? AND ? AND loja IN (${ph})`).get(P.ini, P.fim, ...lojas);
     return { qtd: s.qtd || 0, total: r2(s.total), total_produtos: r2(s.total_produtos), cancelados: s.cancelados || 0, lojas };
   }
 
-  function somaShopee(mes) {
+  function somaShopee(P) {
     const s = db.prepare(`SELECT COUNT(*) qtd, SUM(bruto) bruto, SUM(comissao) comissao, SUM(servico) servico, SUM(transacao) transacao, SUM(outras) outras,
-      SUM(liquido) liquido, MAX(importado_em) importado_em, GROUP_CONCAT(DISTINCT arquivo) arquivos FROM fx_shopee WHERE mes=?`).get(mes);
+      SUM(liquido) liquido, MAX(importado_em) importado_em, GROUP_CONCAT(DISTINCT arquivo) arquivos FROM fx_shopee WHERE substr(data,1,10) BETWEEN ? AND ?`).get(P.ini, P.fim);
     const o = { qtd: s.qtd || 0, bruto: r2(s.bruto), comissao: r2(s.comissao), servico: r2(s.servico), transacao: r2(s.transacao), outras: r2(s.outras), liquido: r2(s.liquido), importado_em: s.importado_em, arquivos: s.arquivos };
     o.taxas = r2(o.comissao + o.servico + o.transacao + o.outras);
     o.pct_taxas = o.bruto ? r2((o.taxas / o.bruto) * 100) : 0;
@@ -266,12 +317,14 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
   // casa o grupo de pagamentos do mesmo checkout (ou um pagamento avulso) com o pedido do Bling de mesmo valor e data.
   const diaSp = (iso) => (iso ? new Date(new Date(iso).getTime() - 3 * 3600e3).toISOString().slice(0, 10) : null);
   const diasEntre = (a, b) => Math.abs((new Date(`${a}T12:00:00Z`) - new Date(`${b}T12:00:00Z`)) / 864e5);
-  function conferirMl(mes, limite = 300) {
+  function conferirMl(alvo, limite = 300) {
+    const P = typeof alvo === 'string' ? periodo({ tipo: 'mes', mes: alvo }) : alvo;
+    const dentro = (d) => !!d && d >= P.ini && d <= P.fim;
     const lojasMl = Object.values(canalDaLoja()).filter((l) => l.canal === 'ml').map((l) => l.loja);
     const ph = lojasMl.map(() => '?').join(',') || 'NULL';
-    const pagos = db.prepare(`SELECT pedido, SUM(valor) valor, SUM(reembolsado) reembolsado, MIN(aprovado) aprovado, MAX(descricao) descricao, MAX(grupo) grupo, MAX(mes) mes
+    const pagos = db.prepare(`SELECT pedido, SUM(valor) valor, SUM(reembolsado) reembolsado, MIN(aprovado) aprovado, MAX(descricao) descricao, MAX(grupo) grupo, MIN(${DIA_MP}) mes
       FROM fx_mp WHERE canal='ml' AND status IN ${PAGOS} GROUP BY pedido`).all();
-    const blings = db.prepare(`SELECT numero_loja, SUM(total_produtos) tp, MIN(situacao_valor) sv, MIN(numero) numero, MIN(data) data, MIN(mes) mes
+    const blings = db.prepare(`SELECT numero_loja, SUM(total_produtos) tp, MIN(situacao_valor) sv, MIN(numero) numero, MIN(data) data, MIN(data) mes
       FROM fx_bling WHERE loja IN (${ph}) AND numero_loja <> '' GROUP BY numero_loja`).all(...lojasMl);
     const blingPor = new Map(blings.map((b) => [b.numero_loja, b]));
     const pagoPor = new Map(pagos.map((p) => [p.pedido, p]));
@@ -281,7 +334,7 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
       const vendido = r2(p.valor - p.reembolsado);
       const b = blingPor.get(p.pedido);
       if (!b) { if (vendido > 0) semBling.push({ pedido: p.pedido, valor: r2(p.valor), aprovado: p.aprovado, dia: diaSp(p.aprovado), descricao: p.descricao, grupo: p.grupo, mes: p.mes }); continue; }
-      if (p.mes !== mes) continue;
+      if (!dentro(p.mes)) continue;
       if (b.sv === 2 && vendido > 0) canceladoNoBling.push({ pedido: p.pedido, bling: b.numero, valor: r2(p.valor) });
       else if (Math.abs(r2(b.tp) - r2(p.valor)) > 0.01) valorDif.push({ pedido: p.pedido, bling: b.numero, valor_ml: r2(p.valor), valor_bling: r2(b.tp), diferenca: r2(b.tp - p.valor) });
     }
@@ -306,9 +359,9 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
       const p = tentar(b, semBling.filter((x) => !usadosMp.has(x.pedido)));
       if (p) { usadosMp.add(p.pedido); usadosBl.add(b.pedido); casados.push({ bling: b.bling, pacote: b.pedido, pedidos_ml: p.pedido, valor: b.valor, data: b.data, mes: b.mes, como: 'mesmo valor e data' }); }
     }
-    const restoMp = semBling.filter((x) => !usadosMp.has(x.pedido) && x.mes === mes).map(({ grupo, dia, mes: _m, ...x }) => x);
-    semPagamento = semPagamento.filter((x) => !usadosBl.has(x.pedido) && x.mes === mes).map(({ mes: _m, ...x }) => x);
-    const casadosMes = casados.filter((x) => x.mes === mes).map(({ mes: _m, ...x }) => x);
+    const restoMp = semBling.filter((x) => !usadosMp.has(x.pedido) && dentro(x.mes)).map(({ grupo, dia, mes: _m, ...x }) => x);
+    semPagamento = semPagamento.filter((x) => !usadosBl.has(x.pedido) && dentro(x.mes)).map(({ mes: _m, ...x }) => x);
+    const casadosMes = casados.filter((x) => dentro(x.mes)).map(({ mes: _m, ...x }) => x);
     const tot = (l, k = 'valor') => r2(l.reduce((s, x) => s + x[k], 0));
     return {
       pagos_sem_pedido_bling: { qtd: restoMp.length, valor: tot(restoMp), itens: restoMp.slice(0, limite) },
@@ -319,19 +372,71 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
     };
   }
 
-  function fechamento(mes, { detalhes = false } = {}) {
-    validarMes(mes);
-    const ml = somaMp("canal='ml' AND mes=?", [mes]);
-    const mlFull = somaMp("canal='ml' AND mes=? AND envio_tipo='full'", [mes]);
-    const loja = somaMp("canal='loja' AND mes=?", [mes]);
-    const outros = somaMp("canal='outros' AND mes=?", [mes]);
-    const shopee = somaShopee(mes);
-    const bl = { ml: somaBling(mes, 'ml'), shopee: somaBling(mes, 'shopee'), loja: somaBling(mes, 'loja') };
-    const sync = Object.fromEntries(db.prepare('SELECT fonte, em, qtd, erro FROM fx_sync WHERE mes=?').all(mes).map((s) => [s.fonte, s]));
-    const conferencia = conferirMl(mes, detalhes ? 1000 : 50);
+  // Situação da sincronização que cobre o período: a mais recente de cada fonte cujo intervalo contém o período inteiro.
+  function syncDoPeriodo(P) {
+    const cobre = (chave) => { const [a, b] = chave.includes('..') ? chave.split('..') : [limitesMes(chave).ini, limitesMes(chave).fim]; return a <= P.ini && b >= P.fim; };
+    const toca = (chave) => { const [a, b] = chave.includes('..') ? chave.split('..') : [limitesMes(chave).ini, limitesMes(chave).fim]; return a <= P.fim && b >= P.ini; };
+    const linhas = db.prepare('SELECT mes, fonte, em, qtd, erro FROM fx_sync ORDER BY em DESC').all().filter((r) => /^\d{4}-\d{2}(-\d{2}\.\.\d{4}-\d{2}-\d{2})?$/.test(r.mes) || /^\d{4}-\d{2}$/.test(r.mes));
+    const out = {};
+    for (const f of ['mp', 'bling']) {
+      const r = linhas.find((x) => x.fonte === f && cobre(x.mes)) || null;
+      // Para um período de vários meses, vale a sincronização mais antiga entre os meses.
+      if (!r && P.meses.length > 1) {
+        const porMes = P.meses.map((m) => linhas.find((x) => x.fonte === f && (x.mes === m || (x.mes.includes('..') && cobre(x.mes)))));
+        if (porMes.every(Boolean)) { out[f] = porMes.sort((a, b) => (a.em < b.em ? -1 : 1))[0]; continue; }
+      }
+      out[f] = r || (linhas.find((x) => x.fonte === f && toca(x.mes)) ? { ...linhas.find((x) => x.fonte === f && toca(x.mes)), parcial: true } : undefined);
+      if (!out[f]) delete out[f];
+    }
+    return out;
+  }
+
+  function totaisRapidos(P) {
+    const mp = db.prepare(`SELECT COUNT(*) qtd, SUM(valor) bruto, SUM(tarifa_venda+envio+taxa_mp+outras) taxas, SUM(liquido) liquido FROM fx_mp WHERE status IN ${PAGOS} AND canal IN ('ml','loja') AND ${DIA_MP} BETWEEN ? AND ?`).get(P.ini, P.fim);
+    const sh = somaShopee(P);
+    return { qtd: (mp.qtd || 0) + sh.qtd, bruto: r2((mp.bruto || 0) + sh.bruto), taxas: r2((mp.taxas || 0) + sh.taxas), liquido: r2((mp.liquido || 0) + sh.liquido) };
+  }
+
+  // Série dia a dia do período (para semana, mês e intervalo).
+  function porDia(P) {
+    const mp = db.prepare(`SELECT ${DIA_MP} dia, canal, COUNT(*) qtd, SUM(valor) bruto, SUM(tarifa_venda+envio+taxa_mp+outras) taxas, SUM(liquido) liquido
+      FROM fx_mp WHERE status IN ${PAGOS} AND canal IN ('ml','loja') AND ${DIA_MP} BETWEEN ? AND ? GROUP BY dia, canal`).all(P.ini, P.fim);
+    const sh = db.prepare(`SELECT substr(data,1,10) dia, COUNT(*) qtd, SUM(bruto) bruto, SUM(comissao+servico+transacao+outras) taxas, SUM(liquido) liquido FROM fx_shopee WHERE substr(data,1,10) BETWEEN ? AND ? GROUP BY dia`).all(P.ini, P.fim);
+    const lojas = canalDaLoja();
+    const bl = db.prepare(`SELECT data dia, loja, SUM(CASE WHEN situacao_valor<>2 THEN 1 ELSE 0 END) qtd, SUM(CASE WHEN situacao_valor<>2 THEN total_produtos ELSE 0 END) total FROM fx_bling WHERE data BETWEEN ? AND ? GROUP BY data, loja`).all(P.ini, P.fim);
+    const dias = new Map();
+    for (let d = P.ini; d <= P.fim; d = somarDias(d, 1)) dias.set(d, { dia: d, semana: DIA_SEMANA[diaDaSemana(d)], ml: { qtd: 0, bruto: 0, taxas: 0, liquido: 0 }, shopee: { qtd: 0, bruto: 0, taxas: 0, liquido: 0 }, loja: { qtd: 0, bruto: 0, taxas: 0, liquido: 0 }, bling: { qtd: 0, total: 0 } });
+    const somar = (alvo, x) => { alvo.qtd += x.qtd || 0; alvo.bruto = r2(alvo.bruto + (x.bruto || 0)); alvo.taxas = r2(alvo.taxas + (x.taxas || 0)); alvo.liquido = r2(alvo.liquido + (x.liquido || 0)); };
+    for (const x of mp) if (dias.has(x.dia)) somar(dias.get(x.dia)[x.canal], x);
+    for (const x of sh) if (dias.has(x.dia)) somar(dias.get(x.dia).shopee, x);
+    for (const x of bl) { const d = dias.get(x.dia); if (!d || !['ml', 'shopee', 'loja'].includes(lojas[x.loja]?.canal)) continue; d.bling.qtd += x.qtd || 0; d.bling.total = r2(d.bling.total + (x.total || 0)); }
+    return [...dias.values()].map((d) => {
+      const vendas = { qtd: d.ml.qtd + d.shopee.qtd + d.loja.qtd, bruto: r2(d.ml.bruto + d.shopee.bruto + d.loja.bruto), taxas: r2(d.ml.taxas + d.shopee.taxas + d.loja.taxas), liquido: r2(d.ml.liquido + d.shopee.liquido + d.loja.liquido) };
+      return { ...d, total: vendas, dif_bling: r2(d.bling.total - vendas.bruto) };
+    });
+  }
+
+  // Dinheiro que ficou disponível no Mercado Pago no período (pela data de liberação).
+  function liberadoNoPeriodo(P) {
+    const r = db.prepare(`SELECT canal, COUNT(*) qtd, SUM(liquido) valor FROM fx_mp WHERE status IN ${PAGOS} AND liberacao IS NOT NULL AND date(liberacao, '-3 hours') BETWEEN ? AND ? AND date(liberacao, '-3 hours') <= ? GROUP BY canal`).all(P.ini, P.fim, hojeSp());
+    const por = Object.fromEntries(r.map((x) => [x.canal, { qtd: x.qtd, valor: r2(x.valor) }]));
+    return { total: r2(r.reduce((s, x) => s + (x.valor || 0), 0)), qtd: r.reduce((s, x) => s + x.qtd, 0), por_canal: por };
+  }
+
+  function fechamento(alvo, { detalhes = false } = {}) {
+    const P = typeof alvo === 'string' ? periodo({ tipo: 'mes', mes: validarMes(alvo) }) : alvo;
+    const W = `${DIA_MP} BETWEEN ? AND ?`, A = [P.ini, P.fim];
+    const ml = somaMp(`canal='ml' AND ${W}`, A);
+    const mlFull = somaMp(`canal='ml' AND ${W} AND envio_tipo='full'`, A);
+    const loja = somaMp(`canal='loja' AND ${W}`, A);
+    const outros = somaMp(`canal='outros' AND ${W}`, A);
+    const shopee = somaShopee(P);
+    const bl = { ml: somaBling(P, 'ml'), shopee: somaBling(P, 'shopee'), loja: somaBling(P, 'loja') };
+    const sync = syncDoPeriodo(P);
+    const conferencia = conferirMl(P, detalhes ? 1000 : 50);
     const canais = [
       { canal: 'ml', nome: NOMES.ml, fonte: 'Mercado Pago', ...ml, bling: bl.ml, dif_bling: r2(bl.ml.total_produtos - (ml.bruto - 0)),
-        sub: [{ canal: 'ml_full', nome: NOMES.ml_full, ...mlFull }, { canal: 'ml_normal', nome: NOMES.ml_normal, ...somaMp("canal='ml' AND mes=? AND (envio_tipo IS NULL OR envio_tipo<>'full')", [mes]) }] },
+        sub: [{ canal: 'ml_full', nome: NOMES.ml_full, ...mlFull }, { canal: 'ml_normal', nome: NOMES.ml_normal, ...somaMp(`canal='ml' AND ${W} AND (envio_tipo IS NULL OR envio_tipo<>'full')`, A) }] },
       { canal: 'shopee', nome: NOMES.shopee, fonte: shopee.qtd ? 'Relatório importado' : 'Falta importar o relatório', qtd: shopee.qtd, bruto: shopee.bruto,
         taxas: shopee.taxas, pct_taxas: shopee.pct_taxas, liquido: shopee.liquido, detalhe_taxas: { comissao: shopee.comissao, servico: shopee.servico, transacao: shopee.transacao, outras: shopee.outras },
         importado_em: shopee.importado_em, arquivos: shopee.arquivos, bling: bl.shopee, dif_bling: shopee.qtd ? r2(bl.shopee.total_produtos - shopee.bruto) : null },
@@ -339,16 +444,23 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
     ];
     if (outros.qtd) canais.push({ canal: 'outros', nome: NOMES.outros, fonte: 'Mercado Pago', ...outros });
     const tot = canais.reduce((t, c) => ({ qtd: t.qtd + (c.qtd || 0), bruto: t.bruto + (c.bruto || 0), taxas: t.taxas + (c.taxas || 0), liquido: t.liquido + (c.liquido || 0) }), { qtd: 0, bruto: 0, taxas: 0, liquido: 0 });
+    // Comparação com o período anterior de mesmo tamanho (mês com mês, semana com semana, dia com dia).
+    const antP = P.tipo === 'mes' ? periodo({ tipo: 'mes', mes: P.anterior }) : P.tipo === 'periodo' ? { ini: somarDias(P.ini, -P.dias), fim: somarDias(P.ini, -1) } : periodo({ tipo: P.tipo, data: P.anterior });
+    // Período em andamento: compara com o mesmo trecho do período anterior (ex.: 1 a 8 contra 1 a 8 do mês passado).
+    if (P.em_andamento && P.tipo !== 'dia') { const corridos = diasEntre(P.ini, hojeSp()); antP.fim = somarDias(antP.ini, corridos); }
+    const anterior = { ini: antP.ini, fim: antP.fim, ...totaisRapidos(antP) };
     return {
-      mes, gerado_em: agora(), sincronizacao: sync,
+      mes: P.mes || null, periodo: P, rotulo: P.rotulo, gerado_em: agora(), sincronizacao: sync,
       total: { qtd: tot.qtd, bruto: r2(tot.bruto), taxas: r2(tot.taxas), liquido: r2(tot.liquido), pct_taxas: tot.bruto ? r2((tot.taxas / tot.bruto) * 100) : 0 },
-      canais, conferencia_ml: conferencia,
+      anterior, liberado_no_periodo: liberadoNoPeriodo(P),
+      canais, conferencia_ml: conferencia, por_dia: P.dias > 1 ? porDia(P) : null,
       notas: [
-        'Mercado Livre e loja própria: por data de aprovação do pagamento, com valores do Mercado Pago (cada encargo separado).',
+        'Mercado Livre e loja própria: por data de aprovação do pagamento (horário de São Paulo), com valores do Mercado Pago (cada encargo separado).',
         'Bruto = valor dos produtos. Frete pago pelo comprador e juros de parcelamento aparecem à parte e entram no líquido.',
         'Líquido = bruto + frete do comprador + juros − devoluções − taxas. "A liberar" é o que ainda não caiu para saque.',
+        'Shopee: pela data do relatório importado. Bling: pedidos de venda pela data do pedido, sem os cancelados, pelo valor dos produtos.',
         'Não inclui cobranças fora da venda (armazenagem do Full, publicidade, fatura mensal do ML).',
-        'Bling: pedidos de venda do mês, sem os cancelados, pelo valor dos produtos.',
+        ...(P.tipo !== 'mes' ? ['Na visão diária e semanal, uma venda aprovada perto da meia-noite pode cair no Bling no dia seguinte. A conferência casa pedidos com até 2 dias de diferença.'] : []),
       ],
     };
   }
@@ -543,25 +655,28 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
       const lista = [...new Set([sp, ...meses()])].sort().reverse();
       send(res, 200, { meses: lista, estado, mcp: CFG.mcpSecret ? { configurado: true } : { configurado: false } }); return true;
     }
-    if (p === '/api/admin/fechamento' && m === 'GET') { send(res, 200, fechamento(validarMes(url.searchParams.get('mes')))); return true; }
+    const lerP = () => { const q = url.searchParams; return periodo({ tipo: q.get('tipo') || 'mes', data: q.get('data') || undefined, mes: q.get('mes') || undefined, ini: q.get('ini') || undefined, fim: q.get('fim') || undefined }); };
+    if (p === '/api/admin/fechamento' && m === 'GET') { send(res, 200, fechamento(lerP())); return true; }
     if (p === '/api/admin/fechamento/sincronizar' && m === 'POST') {
       const b = await lerJson();
-      validarMes(b.mes);
+      const alvo = b.ini && b.fim ? { ini: validarData(b.ini), fim: validarData(b.fim) } : validarMes(b.mes);
       if (estado.rodando) { send(res, 202, estado); return true; }
-      sincronizar(b.mes, Array.isArray(b.fontes) && b.fontes.length ? b.fontes.filter((f) => ['mp', 'bling'].includes(f)) : ['mp', 'bling']);
+      sincronizar(alvo, Array.isArray(b.fontes) && b.fontes.length ? b.fontes.filter((f) => ['mp', 'bling'].includes(f)) : ['mp', 'bling']);
       send(res, 202, { ...estado, rodando: true }); return true;
     }
     if (p === '/api/admin/fechamento/estado' && m === 'GET') { send(res, 200, estado); return true; }
-    if (p === '/api/admin/fechamento/conferencia' && m === 'GET') { send(res, 200, conferirMl(validarMes(url.searchParams.get('mes')), 5000)); return true; }
+    if (p === '/api/admin/fechamento/conferencia' && m === 'GET') { send(res, 200, conferirMl(lerP(), 5000)); return true; }
     if (p === '/api/admin/fechamento/exportar' && m === 'GET') {
-      const mes = validarMes(url.searchParams.get('mes')), tipo = url.searchParams.get('tipo') || 'mp';
+      const P = lerP(), tipo = url.searchParams.get('base') || url.searchParams.get('tipo_arquivo') || 'mp';
+      const mes = P.tipo === 'mes' ? P.mes : P.ini === P.fim ? P.ini : `${P.ini}_a_${P.fim}`;
       let linhas;
       if (tipo === 'mp') linhas = db.prepare(`SELECT id pagamento, pedido, canal, envio_tipo, aprovado, status, valor bruto, frete_comprador, juros_recebidos, reembolsado devolucao,
-        tarifa_venda, envio, taxa_mp, outras, liquido, liberado, liberacao FROM fx_mp WHERE mes=? AND status IN ${PAGOS} ORDER BY aprovado`).all(mes);
-      else if (tipo === 'bling') linhas = db.prepare('SELECT b.numero, b.numero_loja, b.data, b.total, b.total_produtos, b.situacao_valor, b.loja, l.canal FROM fx_bling b LEFT JOIN fx_lojas l ON l.loja=b.loja WHERE b.mes=? ORDER BY b.data').all(mes);
-      else if (tipo === 'shopee') linhas = db.prepare('SELECT * FROM fx_shopee WHERE mes=? ORDER BY data').all(mes);
+        tarifa_venda, envio, taxa_mp, outras, liquido, liberado, liberacao FROM fx_mp WHERE ${DIA_MP} BETWEEN ? AND ? AND status IN ${PAGOS} ORDER BY aprovado`).all(P.ini, P.fim);
+      else if (tipo === 'bling') linhas = db.prepare('SELECT b.numero, b.numero_loja, b.data, b.total, b.total_produtos, b.situacao_valor, b.loja, l.canal FROM fx_bling b LEFT JOIN fx_lojas l ON l.loja=b.loja WHERE b.data BETWEEN ? AND ? ORDER BY b.data').all(P.ini, P.fim);
+      else if (tipo === 'shopee') linhas = db.prepare('SELECT * FROM fx_shopee WHERE substr(data,1,10) BETWEEN ? AND ? ORDER BY data').all(P.ini, P.fim);
+      else if (tipo === 'dias') linhas = (porDia(P)).map((d) => ({ dia: d.dia, semana: d.semana, ml_vendas: d.ml.qtd, ml_bruto: d.ml.bruto, ml_taxas: d.ml.taxas, ml_liquido: d.ml.liquido, shopee_vendas: d.shopee.qtd, shopee_bruto: d.shopee.bruto, shopee_taxas: d.shopee.taxas, shopee_liquido: d.shopee.liquido, loja_vendas: d.loja.qtd, loja_bruto: d.loja.bruto, loja_taxas: d.loja.taxas, loja_liquido: d.loja.liquido, total_bruto: d.total.bruto, total_taxas: d.total.taxas, total_liquido: d.total.liquido, bling_pedidos: d.bling.qtd, bling_produtos: d.bling.total, bling_menos_bruto: d.dif_bling }));
       else if (tipo === 'divergencias') {
-        const c = conferirMl(mes, 100000);
+        const c = conferirMl(P, 100000);
         linhas = [
           ...c.pagos_sem_pedido_bling.itens.map((x) => ({ tipo: 'Pago no ML sem pedido no Bling', pedido: x.pedido, bling: '', valor_ml: x.valor, valor_bling: '', data: x.aprovado })),
           ...c.cancelado_no_bling.itens.map((x) => ({ tipo: 'Pago no ML, cancelado no Bling', pedido: x.pedido, bling: x.bling, valor_ml: x.valor, valor_bling: '', data: '' })),
@@ -599,7 +714,7 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
   // -------------------------------------------------------------------------
   const brl = (v) => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   function textoFechamento(f) {
-    const l = [`# Fechamento ${f.mes}`, '', '| Canal | Vendas | Bruto | Taxas | % | Líquido | Bling (produtos) | Bling − bruto |', '|---|---:|---:|---:|---:|---:|---:|---:|'];
+    const l = [`# Fechamento: ${f.rotulo} (${f.periodo.ini} a ${f.periodo.fim})`, '', '| Canal | Vendas | Bruto | Taxas | % | Líquido | Bling (produtos) | Bling − bruto |', '|---|---:|---:|---:|---:|---:|---:|---:|'];
     for (const c of f.canais) l.push(`| ${c.nome} | ${c.qtd || 0} | ${brl(c.bruto)} | ${brl(c.taxas)} | ${String(c.pct_taxas || 0).replace(".", ",")}% | ${brl(c.liquido)} | ${c.bling ? brl(c.bling.total_produtos) : '—'} | ${c.dif_bling === null || c.dif_bling === undefined ? '—' : brl(c.dif_bling)} |`);
     l.push(`| **Total** | ${f.total.qtd} | ${brl(f.total.bruto)} | ${brl(f.total.taxas)} | ${String(f.total.pct_taxas).replace(".", ",")}% | ${brl(f.total.liquido)} | | |`);
     const ml = f.canais[0];
@@ -607,28 +722,38 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
     const c = f.conferencia_ml;
     l.push('', `Conferência ML × Bling: ${c.pagos_sem_pedido_bling.qtd} pagos sem pedido no Bling (${brl(c.pagos_sem_pedido_bling.valor)}); ${c.cancelado_no_bling.qtd} cancelados no Bling mas pagos; ${c.valor_diferente.qtd} com valor diferente; ${c.bling_sem_pagamento.qtd} no Bling sem pagamento (${brl(c.bling_sem_pagamento.valor)}); ${c.casados_por_valor.qtd} carrinhos casados por valor e data (${brl(c.casados_por_valor.valor)}).`);
     l.push('', ...f.notas.map((n) => `- ${n}`));
-    if (!f.sincronizacao.mp && !f.sincronizacao.bling) l.push('', '⚠️ Mês ainda não sincronizado. Use a ferramenta sincronizar.');
+    const a = f.anterior;
+    if (a) l.push('', `Período anterior (${a.ini} a ${a.fim}): bruto ${brl(a.bruto)}, líquido ${brl(a.liquido)}, ${a.qtd} vendas.`);
+    if (f.liberado_no_periodo?.total) l.push(`Liberado para saque no Mercado Pago no período: ${brl(f.liberado_no_periodo.total)} (${f.liberado_no_periodo.qtd} pagamentos).`);
+    if (f.por_dia) { l.push('', '| Dia | Vendas | Bruto | Taxas | Líquido | Bling (produtos) |', '|---|---:|---:|---:|---:|---:|'); for (const d of f.por_dia) l.push(`| ${d.dia} (${d.semana}) | ${d.total.qtd} | ${brl(d.total.bruto)} | ${brl(d.total.taxas)} | ${brl(d.total.liquido)} | ${brl(d.bling.total)} |`); }
+    if (!f.sincronizacao.mp && !f.sincronizacao.bling) l.push('', '⚠️ Período ainda não sincronizado. Use a ferramenta sincronizar.');
     return l.join('\n');
   }
 
   const FERRAMENTAS = [
     { name: 'fechamento_mensal', description: 'Fechamento de um mês da Mio Peças: quantidade de vendas, bruto, taxas (por tipo), líquido recebido e a liberar por canal (Mercado Livre, Shopee, loja própria), comparado com os pedidos do Bling.', inputSchema: { type: 'object', properties: { mes: { type: 'string', description: 'Mês no formato AAAA-MM, ex.: 2026-10' } }, required: ['mes'] } },
+    { name: 'fechamento_periodo', description: 'Fechamento diário, semanal (segunda a domingo) ou de um intervalo da Mio Peças: bruto, taxas e líquido por canal, comparação com o período anterior, dinheiro liberado no Mercado Pago e, para mais de um dia, a série dia a dia com o Bling.', inputSchema: { type: 'object', properties: { tipo: { type: 'string', enum: ['dia', 'semana', 'mes', 'periodo'] }, data: { type: 'string', description: 'AAAA-MM-DD (para dia ou semana; qualquer dia da semana). Padrão: hoje.' }, mes: { type: 'string', description: 'AAAA-MM (para tipo mes)' }, ini: { type: 'string' }, fim: { type: 'string' } }, required: ['tipo'] } },
     { name: 'divergencias_ml_bling', description: 'Lista pedidos do Mercado Livre que não batem com o Bling no mês: pagos sem pedido no Bling, cancelados no Bling mas pagos, valor diferente, pedidos no Bling sem pagamento, e carrinhos casados por valor e data.', inputSchema: { type: 'object', properties: { mes: { type: 'string' }, tipo: { type: 'string', enum: ['pagos_sem_pedido_bling', 'cancelado_no_bling', 'valor_diferente', 'bling_sem_pagamento', 'casados_por_valor', 'todos'] }, limite: { type: 'integer', minimum: 1, maximum: 500 } }, required: ['mes'] } },
     { name: 'buscar_pedido', description: 'Mostra o que existe sobre um pedido no Mercado Pago (pagamento, taxas, líquido), no Bling e no relatório da Shopee. Aceita o número do pedido do marketplace, o número do pedido no Bling ou o id do pagamento.', inputSchema: { type: 'object', properties: { numero: { type: 'string' } }, required: ['numero'] } },
-    { name: 'sincronizar', description: 'Atualiza os dados de um mês a partir do Mercado Pago e do Bling. Leva de 1 a 3 minutos; consulte status_sincronizacao.', inputSchema: { type: 'object', properties: { mes: { type: 'string' } }, required: ['mes'] } },
+    { name: 'sincronizar', description: 'Atualiza os dados de um mês (mes AAAA-MM) ou de um intervalo (ini e fim AAAA-MM-DD) a partir do Mercado Pago e do Bling. Leva de 1 a 3 minutos; consulte status_sincronizacao. Os últimos 3 dias já são atualizados de hora em hora.', inputSchema: { type: 'object', properties: { mes: { type: 'string' }, ini: { type: 'string' }, fim: { type: 'string' } } } },
     { name: 'status_sincronizacao', description: 'Mostra se há sincronização rodando e quando cada mês foi atualizado.', inputSchema: { type: 'object', properties: {} } },
   ];
   const ok = (texto, dados) => ({ content: [{ type: 'text', text: texto + (dados ? `\n\n\`\`\`json\n${JSON.stringify(dados, null, 1).slice(0, 60000)}\n\`\`\`` : '') }] });
 
   async function chamar(nome, a = {}) {
     if (nome === 'fechamento_mensal') { const f = fechamento(validarMes(a.mes)); return ok(textoFechamento(f), { total: f.total, canais: f.canais, sincronizacao: f.sincronizacao }); }
+    if (nome === 'fechamento_periodo') { const f = fechamento(periodo(a)); return ok(textoFechamento(f), { periodo: f.periodo, total: f.total, anterior: f.anterior, liberado_no_periodo: f.liberado_no_periodo, canais: f.canais, sincronizacao: f.sincronizacao }); }
     if (nome === 'divergencias_ml_bling') {
       const c = conferirMl(validarMes(a.mes), Math.min(Number(a.limite) || 100, 500));
       const sel = !a.tipo || a.tipo === 'todos' ? c : { [a.tipo]: c[a.tipo] };
       return ok(`Divergências ML × Bling em ${a.mes}`, sel);
     }
     if (nome === 'buscar_pedido') return ok(`Pedido ${a.numero}`, buscarPedido(a.numero));
-    if (nome === 'sincronizar') { validarMes(a.mes); if (!estado.rodando) sincronizar(a.mes); return ok(`Sincronização de ${a.mes} iniciada. Consulte status_sincronizacao em 1 a 3 minutos.`); }
+    if (nome === 'sincronizar') {
+      const alvo = a.ini && a.fim ? { ini: validarData(a.ini), fim: validarData(a.fim) } : validarMes(a.mes);
+      if (!estado.rodando) sincronizar(alvo);
+      return ok(`Sincronização de ${a.mes || `${a.ini} a ${a.fim}`} iniciada. Consulte status_sincronizacao em 1 a 3 minutos.`);
+    }
     if (nome === 'status_sincronizacao') return ok('Status', { agora: estado, meses: db.prepare('SELECT * FROM fx_sync ORDER BY mes DESC, fonte').all() });
     throw Object.assign(new Error(`Ferramenta desconhecida: ${nome}`), { rpc: -32601 });
   }
@@ -636,7 +761,7 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
   async function rpc(msg) {
     const { id, method, params } = msg;
     try {
-      if (method === 'initialize') return { jsonrpc: '2.0', id, result: { protocolVersion: params?.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'mio-fechamento', version: '1.0.0' }, instructions: 'Fechamento mensal da Mio Peças (online). Somente leitura, exceto sincronizar, que só atualiza o cache local. Valores em R$.' } };
+      if (method === 'initialize') return { jsonrpc: '2.0', id, result: { protocolVersion: params?.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'mio-fechamento', version: '1.0.0' }, instructions: 'Fechamento diário, semanal e mensal da Mio Peças (online). Somente leitura, exceto sincronizar, que só atualiza o cache local. Valores em R$.' } };
       if (method === 'ping') return { jsonrpc: '2.0', id, result: {} };
       if (method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: FERRAMENTAS } };
       if (method === 'tools/call') {
@@ -666,5 +791,5 @@ module.exports = function criarFechamento({ db, bling, CFG, evento, httpErro, se
     return true;
   }
 
-  return { rotaAdmin, rotaMcp, sincronizar, fechamento, lerPagamento, converter, sugerirMapa, localizarCabecalho, _rpc: rpc };
+  return { rotaAdmin, rotaMcp, sincronizar, fechamento, periodo, porDia, lerPagamento, converter, sugerirMapa, localizarCabecalho, _rpc: rpc };
 };
