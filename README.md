@@ -1,14 +1,32 @@
 # mio-bling-mcp
 
-Servidor MCP para **devolução de NF-e no Bling da Mio Peças**, para usar como conector personalizado no claude.ai.
+Servidor MCP **multi-loja** para o Bling, para usar como conector personalizado no claude.ai.
+
+| Loja | Endereço MCP | Ferramentas | Trava |
+|---|---|---|---|
+| Mio Peças | `/mcp/<MCP_SECRET>` (ou `/mcp/<MCP_SECRET>/mio`) | devolução de NF-e | `EXPECTED_CNPJ` |
+| Dafera | `/mcp/<MCP_SECRET>/dafera` | catálogo, somente leitura | `DAFERA_EXPECTED_CNPJ` (obrigatório) |
+
+Cada loja tem app OAuth, tokens (`/data/tokens.json` e `/data/tokens-dafera.json`), trava de CNPJ e endereço próprios. **Cada endereço vira um conector separado no claude.ai**, e um conector não enxerga a outra loja. Duas lojas com o mesmo CNPJ esperado fazem o servidor recusar a subir.
 
 - Sem dependências: Node 22, um arquivo (`server.js`).
 - MCP via Streamable HTTP (JSON-RPC, respostas JSON).
 - OAuth do Bling com JWT e renovação automática; tokens no volume `/data`.
-- Trava de CNPJ: só opera na conta da Mio (`EXPECTED_CNPJ`).
+- Trava de CNPJ por loja: se a conta autorizada for de outro CNPJ, a autorização é recusada e as ferramentas bloqueiam.
 - Log de auditoria de toda escrita em `/data/auditoria.log`.
 
-## Ferramentas
+## Ferramentas da Dafera (catálogo)
+
+| Ferramenta | O que faz |
+|---|---|
+| `conta_conectada` | Nome e CNPJ da conta Bling conectada (existe nas duas lojas) |
+| `listar_produtos` | Produtos, 100 por página: preço, custo, estoque, formato, imagem |
+| `ver_produto` | Detalhe por id ou SKU: custo, pesos, dimensões, GTIN, componentes do kit |
+| `checar_higiene` | Custo zerado/ausente, preço zerado, preço abaixo do custo, peso ausente |
+
+Nenhuma delas escreve no Bling.
+
+## Ferramentas da Mio (devolução)
 
 | Ferramenta | O que faz | Escreve? |
 |---|---|---|
@@ -27,7 +45,8 @@ A devolução sai como **entrada (tipo 0), finalidade 4**, com o mesmo cliente, 
 | Rota | Uso |
 |---|---|
 | `POST /mcp/<MCP_SECRET>` | Endpoint MCP (também aceita `Authorization: Bearer <MCP_SECRET>` em `/mcp`) |
-| `GET /oauth/start?key=<MCP_SECRET>` | Inicia a autorização no Bling |
+| `POST /mcp/<MCP_SECRET>/<loja>` | Endpoint MCP de uma loja (`mio` ou `dafera`) |
+| `GET /oauth/start?key=<MCP_SECRET>&loja=<loja>` | Inicia a autorização no Bling da loja (padrão `mio`) |
 | `GET /oauth/callback` | Retorno do Bling |
 | `GET /health` | Status |
 
@@ -38,6 +57,14 @@ A devolução sai como **entrada (tipo 0), finalidade 4**, com o mesmo cliente, 
 3. Abre `https://<PUBLIC_HOST>/oauth/start?key=<MCP_SECRET>` e autoriza no Bling da Mio.
 4. No claude.ai: Configurações → Conectores → Adicionar conector personalizado → `https://<PUBLIC_HOST>/mcp/<MCP_SECRET>`.
 
+### Ativar a Dafera
+
+1. No Bling da Dafera, app com URL de redirecionamento `https://<PUBLIC_HOST>/oauth/callback`.
+2. Na Hostinger, acrescenta `DAFERA_BLING_CLIENT_ID`, `DAFERA_BLING_CLIENT_SECRET` e `DAFERA_EXPECTED_CNPJ` e reimplanta.
+3. **Logado no Bling da Dafera** (não no da Mio), abre `https://<PUBLIC_HOST>/oauth/start?key=<MCP_SECRET>&loja=dafera`. Não use o "link de convite" do Bling: o `state` dele não é reconhecido pelo servidor.
+4. Confere em `/health` que `lojas.dafera.autorizada` é `true`.
+5. No claude.ai, novo conector personalizado "Bling Dafera" → `https://<PUBLIC_HOST>/mcp/<MCP_SECRET>/dafera`.
+
 O projeto usa rede e volumes próprios e ocupa as portas 80 e 443. Não altera nenhum outro projeto do VPS.
 
 ## Deploy com o repositório clonado
@@ -45,6 +72,12 @@ O projeto usa rede e volumes próprios e ocupa as portas 80 e 443. Não altera n
 ```bash
 cp .env.example .env   # preencher
 docker compose up -d --build
+```
+
+## Testes
+
+```bash
+node --test   # sem rede: o Bling é simulado
 ```
 
 ## Pendências antes de usar em produção

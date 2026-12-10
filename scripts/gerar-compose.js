@@ -20,7 +20,8 @@ const caddy = fs.readFileSync(path.join(raiz, 'Caddyfile'), 'utf8');
 const yml = `# GERADO por scripts/gerar-compose.js — não edite à mão.
 # Projeto isolado: rede e volumes próprios, sem relação com o bot-portaria.
 # Variáveis (definidas no "environment" do projeto na Hostinger):
-#   PUBLIC_HOST, MCP_SECRET, BLING_CLIENT_ID, BLING_CLIENT_SECRET, EXPECTED_CNPJ
+#   PUBLIC_HOST, MCP_SECRET, BLING_CLIENT_ID, BLING_CLIENT_SECRET, EXPECTED_CNPJ,
+#   DAFERA_BLING_CLIENT_ID, DAFERA_BLING_CLIENT_SECRET, DAFERA_EXPECTED_CNPJ
 name: mio-bling-mcp
 
 services:
@@ -37,6 +38,9 @@ services:
       BLING_CLIENT_ID: \${BLING_CLIENT_ID}
       BLING_CLIENT_SECRET: \${BLING_CLIENT_SECRET}
       EXPECTED_CNPJ: \${EXPECTED_CNPJ}
+      DAFERA_BLING_CLIENT_ID: \${DAFERA_BLING_CLIENT_ID:-}
+      DAFERA_BLING_CLIENT_SECRET: \${DAFERA_BLING_CLIENT_SECRET:-}
+      DAFERA_EXPECTED_CNPJ: \${DAFERA_EXPECTED_CNPJ:-}
     configs:
       - source: server_js
         target: /app/server.js
