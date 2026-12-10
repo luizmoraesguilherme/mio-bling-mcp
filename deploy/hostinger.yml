@@ -2,6 +2,7 @@
 # O mcp baixa o server.js do GitHub fixado num commit e confere o SHA-256 antes de rodar.
 # Para atualizar: troque COMMIT e SHA256 pelo commit novo e pelo hash do server.js dele.
 # Variáveis no "environment" do projeto: PUBLIC_HOST, MCP_SECRET, BLING_CLIENT_ID, BLING_CLIENT_SECRET, EXPECTED_CNPJ
+# Dafera (opcional; sem elas a loja fica desligada): DAFERA_BLING_CLIENT_ID, DAFERA_BLING_CLIENT_SECRET, DAFERA_EXPECTED_CNPJ
 name: mio-bling-mcp
 
 services:
@@ -17,8 +18,11 @@ services:
       BLING_CLIENT_ID: ${BLING_CLIENT_ID}
       BLING_CLIENT_SECRET: ${BLING_CLIENT_SECRET}
       EXPECTED_CNPJ: ${EXPECTED_CNPJ}
-      COMMIT: cda8951b4b395b6bc8c76f3bc7b88acde4cc1615
-      SHA256: 58ca7c10b93123b2a9413e0232707223a3c83390222503b9a1c2f5210c84d5ad
+      DAFERA_BLING_CLIENT_ID: ${DAFERA_BLING_CLIENT_ID:-}
+      DAFERA_BLING_CLIENT_SECRET: ${DAFERA_BLING_CLIENT_SECRET:-}
+      DAFERA_EXPECTED_CNPJ: ${DAFERA_EXPECTED_CNPJ:-}
+      COMMIT: d47d87b52c9ee169f6cae378528425e68a2973fc
+      SHA256: 226b8c1e500d7a250abbe3e5c7d544af1c0e7acded941be5f432fe914ccf6824
     command:
       - sh
       - -c
