@@ -34,7 +34,7 @@
         <aside class="hoje-loja" aria-label="Situação da loja hoje">
           <span class="hl-status" id="hl-status">Loja física</span>
           <p class="hl-titulo" id="hl-titulo">Retire na Av. Andrômeda, 3358</p>
-          <p class="hl-texto" id="hl-texto">Seg a sex, 8h às 18h. Sáb, 8h às 12h.</p>
+          <p class="hl-texto" id="hl-texto">Seg a sex, 8h às 18h. Sáb e dom, fechado.</p>
           <a class="btn btn-whats btn-bloco" id="hl-whats" href="#" target="_blank" rel="noopener">Falar com o balcão</a>
         </aside>
         <nav class="aparelhos" id="aparelhos" aria-label="Escolha o aparelho"></nav>
@@ -153,12 +153,12 @@
       (() => {
         const agora = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }));
         const d = agora.getDay(), h = agora.getHours() + agora.getMinutes() / 60;
-        const fecha = d >= 1 && d <= 5 ? 18 : d === 6 ? 12 : null;
+        const fecha = d >= 1 && d <= 5 ? 18 : null;
         const aberta = fecha !== null && h >= 8 && h < fecha;
         const st = document.getElementById('hl-status');
         st.textContent = aberta ? `Aberta agora, até ${fecha}h` : 'Fechada agora';
         st.classList.add(aberta ? 'aberta' : 'fechada');
-        const prox = d !== 0 && h < 8 ? 'hoje, às 8h' : (d === 6 || d === 0) ? 'segunda, às 8h' : d === 5 ? 'sábado, às 8h' : 'amanhã, às 8h';
+        const prox = d >= 1 && d <= 5 && h < 8 ? 'hoje, às 8h' : (d === 5 || d === 6 || d === 0) ? 'segunda, às 8h' : 'amanhã, às 8h';
         document.getElementById('hl-titulo').textContent = aberta ? 'Compre agora e retire hoje' : `Abrimos ${prox}`;
         document.getElementById('hl-texto').textContent = aberta ? 'Pagou, separamos a peça. É só passar na Av. Andrômeda, 3358, com estacionamento.' : 'Faça o pedido agora: a peça fica separada para você retirar quando abrirmos.';
         document.getElementById('hl-whats').href = linkWhats('Olá! Quero tirar uma dúvida antes de comprar.');

@@ -9,7 +9,7 @@ window.MIO = {
   email: 'gerencia@dandecomercial.com.br',
   endereco: 'Av. Andrômeda, 3358 – Bosque dos Eucaliptos',
   cidade: 'São José dos Campos – SP',
-  horario: 'Seg a Sex: 8h às 18h · Sáb: 8h às 12h',
+  horario: 'Seg a Sex: 8h às 18h · Sáb e Dom: fechado',
   facebook: 'https://www.facebook.com/danderefrigeracao',
   instagram: 'https://www.instagram.com/refrigeracaodande/',
 };
